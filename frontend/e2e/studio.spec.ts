@@ -90,9 +90,10 @@ test("creates a named project and adds and renames a file in a nested folder", a
 test("updates SwiftUI text and toggle bindings interactively", async ({ page }) => {
   await page.goto("/");
   const studio = page.getByRole("region", { name: "Swift code editor" });
-  await studio.getByRole("textbox", { name: /ContentView.swift/ }).focus();
+  const code = studio.getByRole("textbox", { name: /ContentView.swift/ });
+  await code.focus();
   await page.keyboard.press("ControlOrMeta+A");
-  await page.keyboard.insertText([
+  const source = [
     "struct ContentView: View {",
     '    @State private var message = "Initial"',
     "    @State private var enabled = false",
@@ -105,7 +106,12 @@ test("updates SwiftUI text and toggle bindings interactively", async ({ page }) 
     "        }",
     "    }",
     "}",
-  ].join("\n"));
+  ].join("\n");
+  await code.evaluate((input, contents) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", contents);
+    input.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  }, source);
   await page.getByRole("button", { name: "Run", exact: true }).click();
   const preview = page.getByRole("region", { name: "Phone preview" });
   await expect(preview.getByText("Message: Initial")).toBeVisible();

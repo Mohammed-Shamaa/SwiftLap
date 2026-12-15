@@ -1,6 +1,8 @@
 import { z } from "zod";
 
 export const MAX_SOURCE_BYTES = 16_384;
+export const MAX_PROJECT_PREVIEW_BYTES = 524_288;
+export const MAX_PROJECT_PREVIEW_FILES = 256;
 
 const signed = z.number().int().min(-1_000_000).max(1_000_000);
 const length = z.number().int().min(0).max(400);
@@ -43,6 +45,7 @@ const view: z.ZodType<ViewNode> = z.lazy(() => z.union([
 
 const diagnostic = z.strictObject({
   message: z.string(), line: z.number().int().positive(), column: z.number().int().positive(),
+  path: z.string().optional(),
 });
 
 const response = z.strictObject({

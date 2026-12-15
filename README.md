@@ -1,6 +1,15 @@
 # SwiftLab Studio
 
-SwiftLab is a browser playground for a supported subset of SwiftUI. Edit `ContentView.swift`, select **Run**, and interact with your view in the phone preview. The included counter responds to the **+** and **−** buttons.
+SwiftLab is a browser IDE with a preview for a supported subset of SwiftUI. The included counter responds to the **+** and **−** buttons.
+
+## Projects
+
+- **New Project** creates a SwiftUI iOS starter with an Xcode project and an `App` source folder. Put additional Swift files inside `App` to include them in the exported iOS target.
+- **Open Folder** imports up to 3,000 files or 100 MiB, with nested paths and binary assets preserved. The browser folder picker includes folders containing files. SwiftLab skips dependency caches and Git metadata. Text files up to 1 MiB are editable.
+- Use the project selector to reopen saved projects. Each browser keeps its workspace in IndexedDB. The project ZIP exports your current source and imported assets for backup or opening in Xcode.
+- Choose a Swift file and select **Use for Preview** to change the entry point. **Run** sends the project's Swift text to the preview API and resolves supported parameterless SwiftUI views across up to 256 files and 512 KiB. Diagnostics point at the relevant source file.
+
+The web preview supports the components listed below. Native iOS builds and the iOS Simulator run with Xcode on macOS. Public execution of uploaded apps requires a separate, isolated macOS runtime. [Apple Xcode requirements](https://developer.apple.com/xcode/system-requirements/)
 
 ## Run on Windows
 
@@ -9,7 +18,7 @@ SwiftLab is a browser playground for a supported subset of SwiftUI. Edit `Conten
 3. Open [SwiftLab Studio](http://localhost:3000).
 4. Change a label or the counter step and select **Run**. Each run starts from the state declared in the file. Select a row under **Problems** to jump to its position in the editor.
 
-Docker Compose binds the web app to localhost. Use `docker compose down` to stop it. Restarting the app preserves the browser's draft for that origin. For development, the optional `database` profile starts PostgreSQL. This slice stores drafts in the browser and does not connect to PostgreSQL.
+Docker Compose binds the web app to localhost. Use `docker compose down` to stop it. Restarting the app preserves browser projects for that origin. For development, the optional `database` profile starts PostgreSQL. This release stores projects in the browser.
 
 ## Deploy to Render and Vercel
 
@@ -57,11 +66,11 @@ The current Studio saves drafts in the browser. The API currently has no Postgre
 
 | Feature | Supported syntax |
 | --- | --- |
-| File | One `struct Name: View`, optional `import SwiftUI`, and one `var body: some View` |
+| Views | An entry `struct Name: View` with one `var body: some View`. If the entry file defines several views, `ContentView` is preferred. Other supported views can be called without arguments |
 | Layout | `VStack` and `HStack`, with optional integer `spacing:` |
 | Text | Single-line quoted strings, with optional `\(count)` interpolation in `Text` |
 | Buttons | A literal title, followed by `{}`, `{ count += N }`, or `{ count -= N }` |
-| State | One optional `@State private var count = 0`. The initial and rendered values are bounded to ±1,000,000 |
+| State | One optional `@State private var count = 0` on the entry view. The initial and rendered values are bounded to ±1,000,000 |
 | Modifiers | `padding`, `cornerRadius`, `font`, `foregroundColor`, `background` |
 
 Spacing, padding and corner radius use integer values from 0 to 400. Fonts support `.body`, `.title`, `.headline`, `.caption`, and `.largeTitle`. Colors support `.blue`, `.indigo`, `.orange`, `.red`, `.green`, `.gray`, `.white`, and `.black`. Styles are flattened onto the rendered view, so modifier order can differ from SwiftUI. The structured preview does not execute Swift, and unsupported expressions return diagnostics.
@@ -82,6 +91,6 @@ dotnet build backend/SwiftLab.slnx -c Release
 swift test --package-path backend/workers/swift-parser
 ```
 
-Use Swift 6.2 on Linux or macOS for the last command. Account and project APIs, EF Core persistence, multi-file editing, full SwiftUI coverage, and isolated Swift CLI execution are future milestones.
+Use Swift 6.2 on Linux or macOS for the last command. GitHub Actions also builds the exported starter with the iOS simulator SDK on macOS. Account and project synchronization APIs, full SwiftUI coverage, and isolated hosted execution are future milestones.
 
 With Compose running, run `npx playwright install chromium` and `npm run test:e2e` from `frontend` to check the full editor-to-preview flow in Chromium.

@@ -2,6 +2,17 @@ struct PreviewDiagnostic: Codable, Error {
     let message: String
     let line: Int
     let column: Int
+    var path: String?
+}
+
+struct PreviewSource: Decodable {
+    let path: String
+    let source: String
+}
+
+struct PreviewRequest: Decodable {
+    let entry: String
+    let files: [PreviewSource]
 }
 
 struct Preview: Codable {

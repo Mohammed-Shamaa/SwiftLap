@@ -41,6 +41,31 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: swift test --package-path backend/workers/swift-parser -j 2
+  ios-template:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Build the exported iOS starter with the simulator SDK
+        run: |
+          node --input-type=module - <<'JS'
+          import { mkdir, writeFile } from "node:fs/promises";
+          import { join } from "node:path";
+          import { initialSource, swiftLabAppSource } from "./frontend/src/lib/sample.ts";
+          import { xcodeProject } from "./frontend/src/lib/xcode-project.ts";
+          const root = join(process.env.RUNNER_TEMP, "swiftlab-starter");
+          await mkdir(join(root, "App"), { recursive: true });
+          await mkdir(join(root, "SwiftLab.xcodeproj"), { recursive: true });
+          await Promise.all([
+            writeFile(join(root, "App", "ContentView.swift"), initialSource),
+            writeFile(join(root, "App", "SwiftLabApp.swift"), swiftLabAppSource),
+            writeFile(join(root, "SwiftLab.xcodeproj", "project.pbxproj"), xcodeProject),
+          ]);
+          JS
+          xcodebuild -project "$RUNNER_TEMP/swiftlab-starter/SwiftLab.xcodeproj" -target SwiftLab \
+            -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build
   studio:
     runs-on: ubuntu-latest
     steps:

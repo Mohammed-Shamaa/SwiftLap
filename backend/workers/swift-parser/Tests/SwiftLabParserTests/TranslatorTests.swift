@@ -1,6 +1,48 @@
 import Testing
 @testable import SwiftLabParser
 
+@Test func projectResolvesReferencedViewsAndReportsTheirFiles() throws {
+    let entry = PreviewSource(path: "App/ContentView.swift", source: """
+        import SwiftUI
+        struct ContentView: View {
+            var body: some View { Detail() }
+        }
+        #Preview { ContentView() }
+        """)
+    let detailPath = "App/Views/Detail.swift"
+    let detail = PreviewSource(path: detailPath, source: """
+        struct Detail: View {
+            var body: some View { Text("From another file").font(.headline) }
+        }
+        """)
+    let result = parseProjectPreview(PreviewRequest(entry: entry.path, files: [entry, detail]))
+    let root = try #require(result.root)
+    #expect(result.diagnostics.isEmpty)
+    #expect(root.parts?.first?.literal == "From another file")
+
+    let unsupported = PreviewSource(path: detailPath, source: """
+        struct Detail: View {
+            var body: some View { Slider() }
+        }
+        """)
+    let failure = parseProjectPreview(PreviewRequest(entry: entry.path, files: [entry, unsupported]))
+    let diagnostic = try #require(failure.diagnostics.first)
+    #expect(diagnostic.path == detailPath)
+    #expect(diagnostic.line == 2)
+    #expect(diagnostic.message.contains("Slider"))
+}
+
+@Test func projectRejectsRecursiveViews() {
+    let entry = PreviewSource(path: "ContentView.swift", source: """
+        struct ContentView: View {
+            var body: some View { ContentView() }
+        }
+        """)
+    let result = parseProjectPreview(PreviewRequest(entry: entry.path, files: [entry]))
+    #expect(result.root == nil)
+    #expect(result.diagnostics.first?.message.contains("Recursive view") == true)
+}
+
 @Test func counterTranslates() throws {
     let result = parsePreview(#"""
         import SwiftUI

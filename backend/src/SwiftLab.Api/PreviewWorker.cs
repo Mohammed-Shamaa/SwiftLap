@@ -5,7 +5,7 @@ using System.Text.Json;
 
 internal sealed class PreviewWorker(IConfiguration configuration, ILogger<PreviewWorker> logger)
 {
-    public async Task<IResult> ParseAsync(string source, CancellationToken requestAborted)
+    public async Task<IResult> ParseAsync(string source, bool project, CancellationToken requestAborted)
     {
         var binary = configuration["SwiftLab:ParserExecutable"] ?? "SwiftLabParser";
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(requestAborted);
@@ -24,6 +24,7 @@ internal sealed class PreviewWorker(IConfiguration configuration, ILogger<Previe
                 StandardOutputEncoding = utf8,
             },
         };
+        if (project) process.StartInfo.ArgumentList.Add("--project");
 
         try
         {

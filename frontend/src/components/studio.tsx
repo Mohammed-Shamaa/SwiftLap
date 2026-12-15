@@ -1,24 +1,39 @@
 "use client";
 
 import Editor, { loader, type OnMount } from "@monaco-editor/react";
-import { BatteryFull, Braces, ChevronDown, CircleAlert, CodeXml, FolderOpen, Play, Radio, Signal, Smartphone, Wifi } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { BatteryFull, Braces, ChevronDown, CircleAlert, CodeXml, Download, FilePlus2, FolderOpen, Play, Plus, Radio, Signal, Smartphone, Wifi, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { editor } from "monaco-editor";
-import { initialSource } from "@/lib/sample";
-import { MAX_SOURCE_BYTES, parseResponse, type Diagnostic, type Preview } from "@/lib/preview";
+import { MAX_PROJECT_PREVIEW_BYTES, MAX_PROJECT_PREVIEW_FILES, parseResponse, type Diagnostic, type Preview } from "@/lib/preview";
+import { exportProject, fileLanguage, filename, fileTree, validPath, type Project, type ProjectSummary } from "@/lib/projects";
+import { ProjectFileTree } from "./file-tree";
 import { PhoneContent } from "./phone";
+import type { Saved } from "./projects";
 
 loader.config({ paths: { vs: "/monaco/vs" } });
 
-const storageKey = "swiftlab-content-v1";
 type RunState = "ready" | "running" | "success" | "error";
-type Saved = "Local draft" | "Saved locally" | "Storage unavailable";
 
-export default function Studio() {
-  const [source, setSource] = useState(initialSource);
-  const [saved, setSaved] = useState<Saved>("Local draft");
+export default function ProjectStudio({ project, projects, busy, saved, workspaceError, update, open, create, importProject }: {
+  project: Project;
+  projects: ProjectSummary[];
+  busy: boolean;
+  saved: Saved;
+  workspaceError: string;
+  update: (change: (current: Project) => Project) => void;
+  open: (id: string) => void;
+  create: (name: string) => void;
+  importProject: (files: File[]) => void;
+}) {
+  const firstPath = project.entry ?? project.files[0]?.path;
+  const [activePath, setActivePath] = useState(firstPath);
+  const [tabs, setTabs] = useState<string[]>(firstPath ? [firstPath] : []);
+  const [form, setForm] = useState<"project" | "file" | "rename" | "delete">();
+  const [formInput, setFormInput] = useState("");
+  const [formError, setFormError] = useState("");
   const [result, setResult] = useState<Preview>();
   const [issues, setIssues] = useState<Diagnostic[]>([]);
+  const [issuePath, setIssuePath] = useState<string>();
   const [state, setState] = useState<RunState>("ready");
   const [revision, setRevision] = useState(0);
   const [compact, setCompact] = useState(false);
@@ -26,18 +41,37 @@ export default function Studio() {
   const instance = useRef<editor.IStandaloneCodeEditor>(null);
   const monaco = useRef<Parameters<OnMount>[1]>(null);
   const request = useRef<AbortController>(null);
+  const folderInput = useRef<HTMLInputElement>(null);
+  const editorIssues = useRef<Diagnostic[]>([]);
+  const jump = useRef<Diagnostic | undefined>(undefined);
+  const selected = project.files.find((file) => file.path === activePath);
+  const entry = project.files.find((file) => file.path === project.entry);
+  const latestProject = useRef(project);
+  const initialProject = useRef(project);
+  const tree = useMemo(() => fileTree(project.files), [project.files]);
 
-  const run = useCallback(async (code: string) => {
+  const run = useCallback(async (workspace: Project) => {
+    if (!workspace.entry) return;
+    const files = workspace.files.flatMap((file) => file.path.endsWith(".swift") && typeof file.content === "string"
+      ? [{ path: file.path, source: file.content }] : []);
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
     setState("running");
     setIssues([]);
+    setIssuePath(workspace.entry);
     try {
-      if (new TextEncoder().encode(code).byteLength > MAX_SOURCE_BYTES) {
-        throw new Error("ContentView.swift exceeds the 16 KiB preview limit.");
+      const payload = JSON.stringify({ entry: workspace.entry, files });
+      if (files.length > MAX_PROJECT_PREVIEW_FILES || new TextEncoder().encode(payload).byteLength > MAX_PROJECT_PREVIEW_BYTES) {
+        setIssues([{ message: "Preview supports up to 256 Swift files and 512 KiB of source. You can still edit and export this project.", line: 1, column: 1 }]);
+        setResult(undefined);
+        setState("error");
+        setPanelOpen(true);
+        return;
       }
-      const response = await fetch("/api/preview", { method: "POST", body: code, signal: controller.signal });
+      const response = await fetch("/api/preview", {
+        method: "POST", headers: { "content-type": "application/json" }, body: payload, signal: controller.signal,
+      });
       const parsed = parseResponse(await response.json());
       if (controller.signal.aborted) return;
       setIssues(parsed.diagnostics);
@@ -50,10 +84,9 @@ export default function Studio() {
         setState("error");
         setPanelOpen(true);
       }
-    } catch (error) {
+    } catch {
       if (controller.signal.aborted) return;
-      setIssues([{ message: error instanceof Error && error.message.includes("16 KiB")
-        ? error.message : "Could not load the preview. Try running again.", line: 1, column: 1 }]);
+      setIssues([{ message: "Could not load the preview. Try running again.", line: 1, column: 1 }]);
       setResult(undefined);
       setState("error");
       setPanelOpen(true);
@@ -62,24 +95,15 @@ export default function Studio() {
 
   useEffect(() => {
     const startup = window.setTimeout(() => {
-      let code = initialSource;
-      try {
-        const stored = localStorage.getItem(storageKey);
-        if (stored !== null) {
-          code = stored;
-          setSource(code);
-          setSaved("Saved locally");
-        }
-      } catch {
-        setSaved("Storage unavailable");
-      }
-      void run(code);
+      void run(initialProject.current);
     }, 0);
     return () => {
       window.clearTimeout(startup);
       request.current?.abort();
     };
   }, [run]);
+
+  useEffect(() => { latestProject.current = project; }, [project]);
 
   const markIssues = useCallback((diagnostics: Diagnostic[]) => {
     const model = instance.current?.getModel();
@@ -96,35 +120,134 @@ export default function Studio() {
     }));
   }, []);
 
-  useEffect(() => markIssues(issues), [issues, markIssues]);
+  const placeCursor = useCallback((issue: Diagnostic) => {
+    const editorInstance = instance.current;
+    const model = editorInstance?.getModel();
+    if (!editorInstance || !model || model.isDisposed()) return;
+    const line = Math.min(issue.line, model.getLineCount());
+    const column = Math.min(issue.column, model.getLineMaxColumn(line));
+    editorInstance.revealLineInCenter(line);
+    editorInstance.setPosition({ lineNumber: line, column });
+    editorInstance.focus();
+  }, []);
+
+  useEffect(() => {
+    editorIssues.current = issues.filter((issue) => (issue.path ?? issuePath) === activePath);
+    markIssues(editorIssues.current);
+    if (jump.current) {
+      const issue = jump.current;
+      jump.current = undefined;
+      const frame = requestAnimationFrame(() => placeCursor(issue));
+      return () => cancelAnimationFrame(frame);
+    }
+  }, [activePath, issuePath, issues, markIssues, placeCursor]);
 
   const onMount: OnMount = (editorInstance, api) => {
     instance.current = editorInstance;
     monaco.current = api;
-    markIssues(issues);
-    editorInstance.addCommand(api.KeyMod.CtrlCmd | api.KeyCode.Enter, () => void run(editorInstance.getValue()));
+    markIssues(editorIssues.current);
+    if (jump.current) {
+      placeCursor(jump.current);
+      jump.current = undefined;
+    }
+    editorInstance.addCommand(api.KeyMod.CtrlCmd | api.KeyCode.Enter, () => {
+      void run(latestProject.current);
+    });
   };
 
   function changeSource(next: string | undefined) {
+    if (!selected || typeof selected.content !== "string") return;
     const code = next ?? "";
-    setSource(code);
+    if (selected.content === code) return;
+    update((current) => ({
+      ...current,
+      files: current.files.map((file) => file.path === selected.path ? { ...file, content: code } : file),
+    }));
+    if (selected.path.endsWith(".swift")) resetPreview();
+  }
+
+  function resetPreview() {
     request.current?.abort();
     setState("ready");
     setIssues([]);
-    try {
-      localStorage.setItem(storageKey, code);
-      setSaved("Saved locally");
-    } catch {
-      setSaved("Storage unavailable");
+    setIssuePath(undefined);
+    setResult(undefined);
+  }
+
+  function openFile(path: string) {
+    setTabs((current) => current.includes(path) ? current : [...current, path]);
+    setActivePath(path);
+  }
+
+  function closeTab(path: string) {
+    const remaining = tabs.filter((tab) => tab !== path);
+    setTabs(remaining);
+    if (activePath === path) setActivePath(remaining[Math.min(tabs.indexOf(path), remaining.length - 1)]);
+  }
+
+  function showForm(mode: NonNullable<typeof form>, value = "") {
+    setForm(mode);
+    setFormInput(value);
+    setFormError("");
+  }
+
+  function confirmForm(event: FormEvent) {
+    event.preventDefault();
+    const path = formInput.trim();
+    if (form === "project") {
+      if (!path || path.length > 80 || path.includes("/") || !validPath(path)) {
+        setFormError("Enter a project name of 1–80 characters.");
+        return;
+      }
+      setForm(undefined);
+      create(path);
+      return;
     }
+
+    if (form === "delete" && selected) {
+      closeTab(selected.path);
+      if (selected.path.endsWith(".swift")) resetPreview();
+      update((current) => ({
+        ...current,
+        files: current.files.filter((file) => file.path !== selected.path),
+        entry: current.entry === selected.path ? null : current.entry,
+      }));
+    } else if (form === "file" || (form === "rename" && selected)) {
+      const oldPath = form === "rename" ? selected?.path : undefined;
+      const conflict = project.files.some((file) => file.path !== oldPath &&
+        (file.path === path || file.path.startsWith(path + "/") || path.startsWith(file.path + "/")));
+      if (!validPath(path) || conflict) {
+        setFormError("Enter a valid, unused file path, such as Views/Detail.swift.");
+        return;
+      }
+      update((current) => ({
+        ...current,
+        files: oldPath
+          ? current.files.map((file) => file.path === oldPath ? { ...file, path } : file)
+          : [...current.files, { path, content: "" }],
+        entry: (oldPath && current.entry === oldPath) || (!oldPath && !current.entry)
+          ? path.endsWith(".swift") ? path : null : current.entry,
+      }));
+      if (oldPath) {
+        setTabs((current) => current.map((tab) => tab === oldPath ? path : tab));
+        setActivePath(path);
+        if (oldPath.endsWith(".swift") || path.endsWith(".swift")) resetPreview();
+      } else {
+        openFile(path);
+        if (path.endsWith(".swift")) resetPreview();
+      }
+    }
+    setForm(undefined);
   }
 
   function goToIssue(issue: Diagnostic) {
-    const editorInstance = instance.current;
-    if (!editorInstance) return;
-    editorInstance.revealLineInCenter(issue.line);
-    editorInstance.setPosition({ lineNumber: issue.line, column: issue.column });
-    editorInstance.focus();
+    const path = issue.path ?? issuePath;
+    if (!path) return;
+    if (path === activePath) placeCursor(issue);
+    else {
+      jump.current = issue;
+      openFile(path);
+    }
   }
 
   const status = { ready: "Ready to run", running: "Running…", success: "Preview up to date", error: "Preview failed" }[state];
@@ -135,27 +258,74 @@ export default function Studio() {
         <div className="brand"><div className="brand-icon"><CodeXml size={21} /></div><strong>SwiftLab</strong><span>Studio</span></div>
         <div className="top-actions">
           <span className="saved"><Radio size={13} />{saved}</span>
-          <button className="run" type="button" onClick={() => void run(source)} disabled={state === "running"}
+          <button className="run" type="button"
+            onClick={() => void run(project)}
+            disabled={busy || state === "running" || typeof entry?.content !== "string"}
             title="Run preview (Ctrl or Cmd + Enter)"><Play size={14} fill="currentColor" /> Run</button>
         </div>
       </header>
       <main className="workspace">
         <aside className="explorer" aria-label="File explorer">
           <h2>Explorer</h2>
-          <div className="folder"><FolderOpen size={16} /> Playground</div>
-          <button className="file selected" type="button" onClick={() => instance.current?.focus()}>
-            <Braces size={15} /> ContentView.swift
-          </button>
+          <div className="project-actions">
+            <button type="button" disabled={busy} onClick={() => showForm("project")}><Plus size={14} /> New Project</button>
+            <button type="button" disabled={busy} onClick={() => folderInput.current?.click()}><FolderOpen size={14} /> Open Folder</button>
+            <input hidden multiple type="file" aria-label="Project folder" ref={(element) => {
+              element?.setAttribute("webkitdirectory", "");
+              folderInput.current = element;
+            }} onChange={(event) => {
+              const files = Array.from(event.currentTarget.files ?? []);
+              event.currentTarget.value = "";
+              if (files.length) importProject(files);
+            }} />
+            <select aria-label="Open saved project" disabled={busy} value={project.id} onChange={(event) => open(event.target.value)}>
+              {projects.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+          </div>
+          <div className="project-tools">
+            <span title={project.name}>{project.name}</span>
+            <button type="button" aria-label="New file" title="New file" disabled={busy} onClick={() => showForm("file")}><FilePlus2 size={16} /></button>
+            <button type="button" aria-label="Download project ZIP" title="Download project ZIP" disabled={busy}
+              onClick={() => void exportProject(project).catch(() => setFormError("The project could not be exported."))}><Download size={16} /></button>
+          </div>
+          {workspaceError && <p className="project-error" role="alert">{workspaceError}</p>}
+          {!form && formError && <p className="project-error" role="alert">{formError}</p>}
+          {form && <form className="project-form" onSubmit={confirmForm}>
+            {form === "delete" ? <p>Delete {filename(selected?.path ?? "")}?</p> : <label>
+              {form === "project" ? "Project name" : "File path"}
+              <input autoFocus value={formInput} onChange={(event) => setFormInput(event.target.value)} />
+            </label>}
+            {formError && <p className="project-error" role="alert">{formError}</p>}
+            <div>
+              <button type="submit" disabled={busy}>{form === "delete" ? "Delete" : "Save"}</button>
+              <button type="button" onClick={() => { setForm(undefined); setFormError(""); }}>Cancel</button>
+            </div>
+          </form>}
+          <div className="tree-scroll"><ProjectFileTree nodes={tree} active={activePath} entry={project.entry} select={openFile} /></div>
         </aside>
         <section className="editor-pane" aria-label="Swift code editor">
-          <div className="tabs"><div className="tab"><Braces size={15} /> ContentView.swift</div></div>
+          <div className="tabs">{tabs.map((path) =>
+            <div key={path} className={path === activePath ? "tab active-tab" : "tab"} title={path}>
+              <button type="button" onClick={() => openFile(path)} aria-pressed={path === activePath}>
+                <Braces size={15} /> {filename(path)}
+              </button>
+              <button className="close-tab" type="button" aria-label={"Close " + filename(path)} onClick={() => closeTab(path)}><X size={13} /></button>
+            </div>)}</div>
+          {selected && <div className="file-toolbar">
+            <span title={selected.path}>{selected.path}</span>
+            {selected.path.endsWith(".swift") && selected.path !== project.entry && typeof selected.content === "string" &&
+              <button type="button" onClick={() => { update((current) => ({ ...current, entry: selected.path })); resetPreview(); }}>Use for Preview</button>}
+            <button type="button" onClick={() => showForm("rename", selected.path)}>Rename</button>
+            <button type="button" onClick={() => showForm("delete")}>Delete</button>
+          </div>}
           <div className="editor-surface">
-            <Editor
-              height="100%" language="swift" value={source} onMount={onMount} onChange={changeSource}
+            {selected && typeof selected.content === "string" ? <Editor
+              height="100%" path={"/" + project.id + "/" + selected.path.split("/").map(encodeURIComponent).join("/")}
+              language={fileLanguage(selected.path)} value={selected.content} onMount={onMount} onChange={changeSource}
               theme="vs-dark" loading={<span className="editor-loading">Loading editor…</span>}
               options={{ automaticLayout: true, minimap: { enabled: false }, fontSize: 14, fontFamily: "Consolas, monospace",
-                lineHeight: 24, tabSize: 4, padding: { top: 18 }, scrollBeyondLastLine: false, ariaLabel: "ContentView.swift" }}
-            />
+                lineHeight: 24, tabSize: 4, padding: { top: 18 }, scrollBeyondLastLine: false, ariaLabel: selected.path }}
+            /> : <div className="editor-placeholder">{selected ? "This file is included in the project ZIP." : "Select a file to edit."}</div>}
           </div>
           <div className="problems">
             <button type="button" className="problem-toggle" aria-expanded={panelOpen} onClick={() => setPanelOpen(!panelOpen)}>
@@ -165,7 +335,7 @@ export default function Studio() {
             {panelOpen && <div className="problem-list" aria-live="polite">
               {issues.length === 0 ? <span>No problems reported.</span> : issues.map((issue, index) =>
                 <button type="button" key={index} onClick={() => goToIssue(issue)}>
-                  <CircleAlert size={14} /><span>{issue.message} <small>[{issue.line}:{issue.column}]</small></span>
+                  <CircleAlert size={14} /><span>{issue.message} <small>{issue.path && issue.path !== project.entry ? issue.path + " " : ""}[{issue.line}:{issue.column}]</small></span>
                 </button>)}
             </div>}
           </div>
@@ -190,7 +360,8 @@ export default function Studio() {
               </div>
             </div>
           </div>
-          <div className="preview-status" role="status"><span className={state} />{status}</div>
+          <div className="preview-status" role="status"><span className={state} />{entry ? status : "Choose a Swift file for Preview"}</div>
+          {entry && <div className="preview-entry" title={entry.path}>{entry.path}</div>}
         </section>
       </main>
       <footer className="statusbar"><span><Braces size={13} /> SwiftUI Playground</span><span>Swift · UTF-8</span></footer>

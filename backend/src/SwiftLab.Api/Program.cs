@@ -13,7 +13,7 @@ if (expectedAuthorization is null && builder.Configuration.GetValue<bool>("Swift
     throw new InvalidOperationException("SwiftLab:PreviewToken is required.");
 }
 
-builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 16_384);
+builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 524_288);
 builder.Services.AddSingleton<PreviewWorker>();
 builder.Services.AddRateLimiter(options =>
 {
@@ -40,8 +40,9 @@ app.MapPost("/api/v1/preview/parse", async (HttpContext context, PreviewWorker w
         return Results.Unauthorized();
     }
 
-    if (!string.Equals(context.Request.GetTypedHeaders().ContentType?.MediaType.Value, "text/plain",
-        StringComparison.OrdinalIgnoreCase))
+    var contentType = context.Request.GetTypedHeaders().ContentType?.MediaType.Value;
+    var json = string.Equals(contentType, "application/json", StringComparison.OrdinalIgnoreCase);
+    if (!json && !string.Equals(contentType, "text/plain", StringComparison.OrdinalIgnoreCase))
     {
         return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
     }
@@ -58,7 +59,12 @@ app.MapPost("/api/v1/preview/parse", async (HttpContext context, PreviewWorker w
         return Results.BadRequest();
     }
 
-    return await worker.ParseAsync(source, context.RequestAborted);
+    if (!json && Encoding.UTF8.GetByteCount(source) > 16_384)
+    {
+        return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+    }
+
+    return await worker.ParseAsync(source, json, context.RequestAborted);
 }).RequireRateLimiting("parser");
 
 app.Run();

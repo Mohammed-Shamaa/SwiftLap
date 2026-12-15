@@ -26,6 +26,18 @@ it("requires an HTTPS upstream and a token on Vercel", async () => {
   expect(fetch).not.toHaveBeenCalled();
 });
 
+it("identifies a rejected preview credential without returning the token", async () => {
+  vi.stubEnv("VERCEL", "1");
+  vi.stubEnv("SWIFTLAB_API_URL", upstream);
+  vi.stubEnv("SWIFTLAB_API_TOKEN", "private-test-value");
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 401 })));
+  const response = await POST(request());
+  const details = await response.text();
+  expect(response.status).toBe(503);
+  expect(details).toContain("Render rejected the preview request");
+  expect(details).not.toContain("private-test-value");
+});
+
 it("waits for a sleeping Render service before resending the authenticated parse request", async () => {
   vi.stubEnv("VERCEL", "1");
   vi.stubEnv("SWIFTLAB_API_URL", upstream);

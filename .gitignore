@@ -1,0 +1,15 @@
+node_modules/
+/apps/web/public/monaco/
+.next/
+next-env.d.ts
+*.tsbuildinfo
+bin/
+obj/
+.build/
+.swiftpm/
+.env
+.env.*
+!.env.example
+coverage/
+playwright-report/
+test-results/

@@ -1,0 +1,8 @@
+.git
+**/node_modules
+**/.next
+apps/web/public/monaco
+**/bin
+**/obj
+**/.build
+**/.env*

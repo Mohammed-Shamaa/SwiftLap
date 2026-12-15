@@ -5,6 +5,7 @@ services:
       dockerfile: infrastructure/docker/web.Dockerfile
     environment:
       SWIFTLAB_API_URL: http://api:8080
+      SWIFTLAB_API_TOKEN: ${SWIFTLAB_API_TOKEN:-}
     ports:
       - "127.0.0.1:3000:3000"
     depends_on:
@@ -13,6 +14,9 @@ services:
     build:
       context: .
       dockerfile: infrastructure/docker/api.Dockerfile
+    environment:
+      SwiftLab__PreviewToken: ${SWIFTLAB_API_TOKEN:-}
+      SwiftLab__RequirePreviewToken: ${SWIFTLAB_REQUIRE_API_TOKEN:-false}
   db:
     image: postgres:17-bookworm
     profiles: ["database"]

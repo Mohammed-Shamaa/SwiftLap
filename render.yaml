@@ -1,0 +1,25 @@
+# yaml-language-server: $schema=https://render.com/schema/render.yaml.json
+services:
+  - type: web
+    name: swiftlap-api
+    runtime: docker
+    branch: main
+    plan: free
+    dockerfilePath: ./infrastructure/docker/api.Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeployTrigger: checksPass
+    buildFilter:
+      paths:
+        - backend/**
+        - workers/swift-parser/**
+        - infrastructure/docker/api.Dockerfile
+        - .dockerignore
+        - render.yaml
+    envVars:
+      - key: ASPNETCORE_HTTP_PORTS
+        value: "10000"
+      - key: SwiftLab__RequirePreviewToken
+        value: "true"
+      - key: SwiftLab__PreviewToken
+        generateValue: true

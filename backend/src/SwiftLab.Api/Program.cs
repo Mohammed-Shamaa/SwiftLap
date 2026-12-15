@@ -1,8 +1,18 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.RateLimiting;
 
 var builder = WebApplication.CreateBuilder(args);
+var previewToken = builder.Configuration["SwiftLab:PreviewToken"];
+var expectedAuthorization = string.IsNullOrWhiteSpace(previewToken)
+    ? null
+    : SHA256.HashData(Encoding.UTF8.GetBytes($"Bearer {previewToken}"));
+if (expectedAuthorization is null && builder.Configuration.GetValue<bool>("SwiftLab:RequirePreviewToken"))
+{
+    throw new InvalidOperationException("SwiftLab:PreviewToken is required.");
+}
+
 builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 16_384);
 builder.Services.AddSingleton<PreviewWorker>();
 builder.Services.AddRateLimiter(options =>
@@ -21,6 +31,15 @@ app.UseRateLimiter();
 app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
 app.MapPost("/api/v1/preview/parse", async (HttpContext context, PreviewWorker worker) =>
 {
+    var authorization = context.Request.Headers.Authorization;
+    if (expectedAuthorization is not null &&
+        (authorization.Count != 1 || !CryptographicOperations.FixedTimeEquals(
+            expectedAuthorization, SHA256.HashData(Encoding.UTF8.GetBytes(authorization.ToString())))))
+    {
+        context.Response.Headers.WWWAuthenticate = "Bearer";
+        return Results.Unauthorized();
+    }
+
     if (!string.Equals(context.Request.GetTypedHeaders().ContentType?.MediaType.Value, "text/plain",
         StringComparison.OrdinalIgnoreCase))
     {

@@ -25,6 +25,8 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+        env:
+          VERCEL: "1"
   api:
     runs-on: ubuntu-latest
     steps:
@@ -48,7 +50,11 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
-      - run: docker compose up --build --detach
+      - name: Start the Studio with API authentication
+        run: |
+          export SWIFTLAB_API_TOKEN="$(openssl rand -hex 32)"
+          export SWIFTLAB_REQUIRE_API_TOKEN=true
+          docker compose up --build --detach
       - run: npm ci
         working-directory: apps/web
       - run: npx playwright install --with-deps chromium
@@ -57,5 +63,16 @@ jobs:
         working-directory: apps/web
         env:
           SWIFTLAB_WEB_URL: http://127.0.0.1:3000
+      - name: Verify unauthenticated API requests are rejected
+        run: |
+          docker compose exec -T web node --input-type=module - <<'JS'
+          import assert from "node:assert/strict";
+          const health = await fetch("http://api:8080/health");
+          assert.equal(health.status, 200);
+          for (const headers of [{}, { authorization: "Bearer invalid" }]) {
+            const response = await fetch("http://api:8080/api/v1/preview/parse", { method: "POST", headers });
+            assert.equal(response.status, 401);
+          }
+          JS
       - if: failure()
         run: docker compose logs

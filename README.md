@@ -11,6 +11,33 @@ SwiftLab is a browser playground for a supported subset of SwiftUI. Edit `Conten
 
 Docker Compose binds the web app to localhost. Use `docker compose down` to stop it. Restarting the app preserves the browser's draft for that origin. For development, the optional `database` profile starts PostgreSQL. This slice stores drafts in the browser and does not connect to PostgreSQL.
 
+## Deploy to Render and Vercel
+
+Deploy the API first. Render runs ASP.NET Core and the SwiftSyntax executable in one Docker web service. Vercel hosts the Next.js Studio and forwards preview requests from its server to Render. The browser uses only the Studio's origin. This release uses browser storage for drafts and requires no hosted database.
+
+### Render
+
+1. In the [Render Dashboard](https://dashboard.render.com), choose **New → Blueprint**, connect the [SwiftLap repository](https://github.com/Mohammed-Shamaa/SwiftLap), and select `main` with Blueprint path `render.yaml`.
+2. Apply the Blueprint. It builds the API image from the repository root, listens on port `10000`, and checks `/health`. The first build compiles SwiftSyntax.
+3. Copy the service's HTTPS URL. Open that URL with `/health` appended and check for `{"status":"ok"}`.
+4. In the service's **Environment** settings, copy the generated `SwiftLab__PreviewToken` directly into Vercel's secret setting below.
+
+The Blueprint uses the Free web service plan for the demo. An idle instance can take about a minute to wake. The Studio waits for the API to become healthy if Render returns a loading page. [Render Free plan behavior](https://render.com/docs/free#spinning-down-on-idle)
+
+### Vercel
+
+1. Import the same GitHub repository in [Vercel](https://vercel.com/new). Select **Next.js**, set **Root Directory** to `apps/web`, and choose **Node.js 24.x** to match CI. Use `main` for production. The checked-in `vercel.json` supplies the install and build commands, including the bundled Monaco assets through `npm run build`.
+2. Leave **Automatically expose System Environment Variables** enabled. Add these variables to **Production** before deploying:
+
+   | Variable | Value |
+   | --- | --- |
+   | `SWIFTLAB_API_URL` | The Render service's HTTPS origin, such as `https://swiftlap-api.onrender.com` |
+   | `SWIFTLAB_API_TOKEN` | The Render `SwiftLab__PreviewToken`, saved as a sensitive variable |
+
+   Set the same variables in **Preview** if branch deploys should also use this API. Redeploy the Studio after changing either value. [Vercel environment variables](https://vercel.com/docs/environment-variables)
+
+3. Open the Vercel URL. Run the sample, press **+**, and replace a supported view with `Slider()` to verify both the interactive preview and diagnostics. The Render `/health` endpoint stays public for platform checks. Direct requests to `/api/v1/preview/parse` require the token.
+
 ## Preview language
 
 | Feature | Supported syntax |

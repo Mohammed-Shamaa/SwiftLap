@@ -20,7 +20,9 @@ import Testing
     #expect(root.type == "VStack")
     #expect(root.spacing == 20)
     #expect(root.style.padding == 16)
-    #expect(root.children?.first?.parts?.last?.state == "count")
+    let text = try #require(root.children?.first?.parts)
+    #expect(text.compactMap(\.literal).joined() == "Total: ")
+    #expect(text.compactMap(\.state) == ["count"])
     #expect(root.children?.last?.children?.first?.increment == 2)
     #expect(root.children?.last?.children?.last?.increment == -1)
 }

@@ -1,5 +1,5 @@
 node_modules/
-/apps/web/public/monaco/
+/frontend/public/monaco/
 .next/
 next-env.d.ts
 *.tsbuildinfo

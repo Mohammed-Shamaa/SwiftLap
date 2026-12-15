@@ -1,7 +1,7 @@
 .git
 **/node_modules
 **/.next
-apps/web/public/monaco
+frontend/public/monaco
 **/bin
 **/obj
 **/.build

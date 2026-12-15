@@ -37,7 +37,7 @@ For a new Blueprint-managed service, `render.yaml` configures the same build and
 
 ### Vercel
 
-1. Import the same GitHub repository in [Vercel](https://vercel.com/new). Select **Next.js**, set **Root Directory** to `apps/web`, and choose **Node.js 24.x** to match CI. Use `main` for production. The checked-in `vercel.json` supplies the install and build commands, including the bundled Monaco assets through `npm run build`.
+1. Import the same GitHub repository in [Vercel](https://vercel.com/new). Select **Next.js**, set **Root Directory** to `frontend`, and choose **Node.js 24.x** to match CI. Use `main` for production. The checked-in `vercel.json` supplies the install and build commands, including the bundled Monaco assets through `npm run build`.
 2. Leave **Automatically expose System Environment Variables** enabled. Add these variables to **Production** before deploying:
 
    | Variable | Value |
@@ -71,17 +71,17 @@ Spacing, padding and corner radius use integer values from 0 to 400. Fonts suppo
 The Next.js Studio sends text to a same-origin proxy. ASP.NET Core passes that source to a separate SwiftSyntax executable over standard input. The worker returns a versioned JSON tree or source diagnostics. The web app validates the response and renders it through allowlisted React components. The phone frame is a browser preview.
 
 ```powershell
-cd apps/web
+cd frontend
 npm ci
 npm run typecheck
 npm run lint
 npm test
 npm run build
-cd ../..
+cd ..
 dotnet build backend/SwiftLab.slnx -c Release
 swift test --package-path backend/workers/swift-parser
 ```
 
 Use Swift 6.2 on Linux or macOS for the last command. Account and project APIs, EF Core persistence, multi-file editing, full SwiftUI coverage, and isolated Swift CLI execution are future milestones.
 
-With Compose running, run `npx playwright install chromium` and `npm run test:e2e` from `apps/web` to check the full editor-to-preview flow in Chromium.
+With Compose running, run `npx playwright install chromium` and `npm run test:e2e` from `frontend` to check the full editor-to-preview flow in Chromium.

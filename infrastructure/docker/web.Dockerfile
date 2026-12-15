@@ -1,8 +1,8 @@
 FROM node:24-bookworm-slim AS build
 WORKDIR /app
-COPY apps/web/package*.json ./
+COPY frontend/package*.json ./
 RUN npm ci
-COPY apps/web/ ./
+COPY frontend/ ./
 RUN npm run build
 
 FROM node:24-bookworm-slim

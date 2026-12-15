@@ -12,14 +12,14 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: apps/web
+        working-directory: frontend
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: apps/web/package-lock.json
+          cache-dependency-path: frontend/package-lock.json
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint
@@ -49,18 +49,18 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: apps/web/package-lock.json
+          cache-dependency-path: frontend/package-lock.json
       - name: Start the Studio with API authentication
         run: |
           export SWIFTLAB_API_TOKEN="$(openssl rand -hex 32)"
           export SWIFTLAB_REQUIRE_API_TOKEN=true
           docker compose up --build --detach
       - run: npm ci
-        working-directory: apps/web
+        working-directory: frontend
       - run: npx playwright install --with-deps chromium
-        working-directory: apps/web
+        working-directory: frontend
       - run: npm run test:e2e
-        working-directory: apps/web
+        working-directory: frontend
         env:
           SWIFTLAB_WEB_URL: http://127.0.0.1:3000
       - name: Verify unauthenticated API requests are rejected

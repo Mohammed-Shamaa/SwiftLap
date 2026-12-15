@@ -5,20 +5,12 @@ services:
     runtime: docker
     branch: main
     plan: free
-    dockerfilePath: ./infrastructure/docker/api.Dockerfile
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
     dockerContext: .
     healthCheckPath: /health
     autoDeployTrigger: checksPass
-    buildFilter:
-      paths:
-        - backend/**
-        - workers/swift-parser/**
-        - infrastructure/docker/api.Dockerfile
-        - .dockerignore
-        - render.yaml
     envVars:
-      - key: ASPNETCORE_HTTP_PORTS
-        value: "10000"
       - key: SwiftLab__RequirePreviewToken
         value: "true"
       - key: SwiftLab__PreviewToken

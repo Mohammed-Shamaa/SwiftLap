@@ -17,12 +17,23 @@ Deploy the API first. Render runs ASP.NET Core and the SwiftSyntax executable in
 
 ### Render
 
-1. In the [Render Dashboard](https://dashboard.render.com), choose **New → Blueprint**, connect the [SwiftLap repository](https://github.com/Mohammed-Shamaa/SwiftLap), and select `main` with Blueprint path `render.yaml`.
-2. Apply the Blueprint. It builds the API image from the repository root, listens on port `10000`, and checks `/health`. The first build compiles SwiftSyntax.
-3. Copy the service's HTTPS URL. Open that URL with `/health` appended and check for `{"status":"ok"}`.
-4. In the service's **Environment** settings, copy the generated `SwiftLab__PreviewToken` directly into Vercel's secret setting below.
+1. In the [Render Dashboard](https://dashboard.render.com), open the Web Service connected to the [SwiftLap repository](https://github.com/Mohammed-Shamaa/SwiftLap), or create one using the **Docker** runtime. For an existing service using another runtime, open **Settings → Build → Source → Edit**, select the same repo, then choose **Docker**. [Change a Render service's runtime](https://render.com/docs/native-runtimes#changing-a-services-runtime)
+2. Set the following fields under **Build & Deploy**. The Docker image listens on port `10000`. The first build compiles SwiftSyntax. [Render monorepo settings](https://render.com/docs/monorepo-support#setting-a-root-directory)
 
-The Blueprint uses the Free web service plan for the demo. An idle instance can take about a minute to wake. The Studio waits for the API to become healthy if Render returns a loading page. [Render Free plan behavior](https://render.com/docs/free#spinning-down-on-idle)
+   | Field | Value |
+   | --- | --- |
+   | Branch | `main` |
+   | Runtime | Docker |
+   | Root Directory | `backend` |
+   | Dockerfile Path | `./Dockerfile` |
+   | Docker Build Context Directory | `.` |
+   | Docker Command | Leave blank to use the image's entrypoint |
+   | Health Check Path | `/health` |
+
+3. In the service's **Environment** settings, set `SwiftLab__RequirePreviewToken` to `true`. Generate a random secret with `node -p "require('node:crypto').randomBytes(32).toString('hex')"` and save it as `SwiftLab__PreviewToken`. Use the same value for Vercel's `SWIFTLAB_API_TOKEN`.
+4. Deploy the latest commit from `main`. Copy the service's HTTPS URL, then open it with `/health` appended and check for `{"status":"ok"}`.
+
+For a new Blueprint-managed service, `render.yaml` configures the same build and generates the token in Render. On the Free plan, an idle instance can take about a minute to wake. The Studio waits for the API to become healthy if Render returns a loading page. [Render Free plan behavior](https://render.com/docs/free#spinning-down-on-idle)
 
 ### Vercel
 
@@ -37,6 +48,10 @@ The Blueprint uses the Free web service plan for the demo. An idle instance can 
    Set the same variables in **Preview** if branch deploys should also use this API. Redeploy the Studio after changing either value. [Vercel environment variables](https://vercel.com/docs/environment-variables)
 
 3. Open the Vercel URL. Run the sample, press **+**, and replace a supported view with `Slider()` to verify both the interactive preview and diagnostics. The Render `/health` endpoint stays public for platform checks. Direct requests to `/api/v1/preview/parse` require the token.
+
+### Neon PostgreSQL
+
+The current Studio saves drafts in the browser. The API currently has no PostgreSQL-backed storage, so you can deploy it before creating a Neon project. When adding server-side persistence, use a PostgreSQL connection string from **Connect** in the Neon console and keep it in the Render service's environment settings. Vercel only needs the Render API URL and preview token. [Get a connection string from Neon](https://neon.com/docs/connect/connect-from-any-app#get-a-connection-string-from-the-neon-console)
 
 ## Preview language
 
@@ -64,7 +79,7 @@ npm test
 npm run build
 cd ../..
 dotnet build backend/SwiftLab.slnx -c Release
-swift test --package-path workers/swift-parser
+swift test --package-path backend/workers/swift-parser
 ```
 
 Use Swift 6.2 on Linux or macOS for the last command. Account and project APIs, EF Core persistence, multi-file editing, full SwiftUI coverage, and isolated Swift CLI execution are future milestones.

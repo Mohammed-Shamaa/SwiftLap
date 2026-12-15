@@ -43,6 +43,48 @@ import Testing
     #expect(result.diagnostics.first?.message.contains("Recursive view") == true)
 }
 
+@Test func rendersBoundControlsAndRichLayouts() throws {
+    let result = parsePreview(#"""
+        struct ContentView: View {
+            @State private var name = "SwiftLab"
+            @State private var enabled = false
+
+            var body: some View {
+                ScrollView {
+                    VStack {
+                        TextField("Name", text: $name)
+                        Toggle("Alerts", isOn: $enabled)
+                        Divider()
+                        ZStack {
+                            Text("Hello \(name)")
+                            Text("\(enabled)").foregroundStyle(.blue)
+                        }
+                        Spacer()
+                    }
+                }
+            }
+        }
+        """#)
+    #expect(result.diagnostics.isEmpty)
+    let root = try #require(result.root)
+    #expect(root.type == "ScrollView")
+    let children = try #require(root.children?.first?.children)
+    #expect(children.map(\.type) == ["TextField", "Toggle", "Divider", "ZStack", "Spacer"])
+    #expect(children[0].binding == "name")
+    #expect(children[1].binding == "enabled")
+    #expect(children[3].children?.first?.parts?.contains(where: { $0.state == "name" }) == true)
+    if case .text(let value)? = result.initialState?["name"] {
+        #expect(value == "SwiftLab")
+    } else {
+        Issue.record("Text field state must be a string.")
+    }
+    if case .toggle(let value)? = result.initialState?["enabled"] {
+        #expect(!value)
+    } else {
+        Issue.record("Toggle state must be Boolean.")
+    }
+}
+
 @Test func counterTranslates() throws {
     let result = parsePreview(#"""
         import SwiftUI

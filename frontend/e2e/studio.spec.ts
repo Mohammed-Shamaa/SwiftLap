@@ -86,3 +86,31 @@ test("creates a named project and adds and renames a file in a nested folder", a
   await explorer.getByRole("button", { name: "Save" }).click();
   await expect(explorer.getByRole("button", { name: "Details.swift" })).toBeVisible();
 });
+
+test("updates SwiftUI text and toggle bindings interactively", async ({ page }) => {
+  await page.goto("/");
+  const studio = page.getByRole("region", { name: "Swift code editor" });
+  await studio.getByRole("textbox", { name: /ContentView.swift/ }).focus();
+  await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.insertText([
+    "struct ContentView: View {",
+    '    @State private var message = "Initial"',
+    "    @State private var enabled = false",
+    "    var body: some View {",
+    "        VStack {",
+    '            TextField("Message", text: $message)',
+    '            Toggle("Enabled", isOn: $enabled)',
+    '            Text("Message: \\(message)")',
+    '            Text("Enabled: \\(enabled)")',
+    "        }",
+    "    }",
+    "}",
+  ].join("\n"));
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  const preview = page.getByRole("region", { name: "Phone preview" });
+  await expect(preview.getByText("Message: Initial")).toBeVisible();
+  await preview.getByRole("textbox", { name: "Message" }).fill("Edited");
+  await preview.getByRole("switch", { name: "Enabled" }).check();
+  await expect(preview.getByText("Message: Edited")).toBeVisible();
+  await expect(preview.getByText("Enabled: true")).toBeVisible();
+});

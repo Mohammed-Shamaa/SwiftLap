@@ -8,19 +8,20 @@ import { MAX_PROJECT_PREVIEW_BYTES, MAX_PROJECT_PREVIEW_FILES, parseResponse, ty
 import { exportProject, fileLanguage, filename, fileTree, validPath, type Project, type ProjectSummary } from "@/lib/projects";
 import { ProjectFileTree } from "./file-tree";
 import { PhoneContent } from "./phone";
-import type { Saved } from "./projects";
+import type { DraftEdit, Saved } from "./projects";
 
 loader.config({ paths: { vs: "/monaco/vs" } });
 
 type RunState = "ready" | "running" | "success" | "error";
 
-export default function ProjectStudio({ project, projects, busy, saved, workspaceError, update, open, create, importProject }: {
+export default function ProjectStudio({ project, projects, busy, saved, workspaceError, update, commitEdits, open, create, importProject }: {
   project: Project;
   projects: ProjectSummary[];
   busy: boolean;
   saved: Saved;
   workspaceError: string;
-  update: (change: (current: Project) => Project) => void;
+  update: (change: (current: Project) => Project, edit?: DraftEdit) => void;
+  commitEdits: () => Promise<void> | undefined;
   open: (id: string) => void;
   create: (name: string) => void;
   importProject: (files: File[]) => void;
@@ -61,6 +62,8 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
     setIssues([]);
     setIssuePath(workspace.entry);
     try {
+      await commitEdits();
+      if (controller.signal.aborted) return;
       const payload = JSON.stringify({ entry: workspace.entry, files });
       if (files.length > MAX_PROJECT_PREVIEW_FILES || new TextEncoder().encode(payload).byteLength > MAX_PROJECT_PREVIEW_BYTES) {
         setIssues([{ message: "Preview supports up to 256 Swift files and 512 KiB of source. You can still edit and export this project.", line: 1, column: 1 }]);
@@ -91,7 +94,7 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
       setState("error");
       setPanelOpen(true);
     }
-  }, []);
+  }, [commitEdits]);
 
   useEffect(() => {
     const startup = window.setTimeout(() => {
@@ -162,7 +165,7 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
     update((current) => ({
       ...current,
       files: current.files.map((file) => file.path === selected.path ? { ...file, content: code } : file),
-    }));
+    }), { path: selected.path, content: code });
     if (selected.path.endsWith(".swift")) resetPreview();
   }
 

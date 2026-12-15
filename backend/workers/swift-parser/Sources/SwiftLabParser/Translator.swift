@@ -75,6 +75,7 @@ private final class Translator {
     private var validated: Set<ObjectIdentifier> = []
     private var visiting: Set<String> = []
     private var initialCount: Int?
+    private var initialState: [String: StateValue] = [:]
     private var nodeCount = 0
 
     init(entry: PreviewDocument, documents: [PreviewDocument]) {
@@ -102,7 +103,8 @@ private final class Translator {
         let root = candidates.first { $0.declaration.name.text == "ContentView" } ??
             candidates.min { $0.declaration.position < $1.declaration.position }
         guard let root else { throw unsupported("Define a struct conforming to View in the selected file.", entry.tree) }
-        return Preview(root: try translateDefinition(root, depth: 0, allowState: true), initialCount: initialCount)
+        let view = try translateDefinition(root, depth: 0, allowState: true)
+        return Preview(root: view, initialCount: initialCount, initialState: initialState.isEmpty ? nil : initialState)
     }
 
     private func translateDefinition(_ definition: ViewDefinition, depth: Int, allowState: Bool = false) throws -> ViewNode {
@@ -137,11 +139,11 @@ private final class Translator {
                 body = items
             } else if allowState, tokens(variable.attributes) == ["@", "State"],
                       variable.modifiers.isEmpty || tokens(variable.modifiers) == ["private"],
-                      tokens(binding.pattern) == ["count"], binding.typeAnnotation == nil,
-                      binding.accessorBlock == nil, let value = binding.initializer?.value, initialCount == nil {
-                initialCount = try integer(value, range: -1_000_000...1_000_000)
+                      binding.typeAnnotation == nil, binding.accessorBlock == nil, let value = binding.initializer?.value,
+                      let name = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.text {
+                try declareState(name, value: value)
             } else {
-                throw unsupported(allowState ? "Use var body: some View or one @State private var count = 0."
+                throw unsupported(allowState ? "Use var body: some View and @State properties with supported literal values."
                     : "Reusable preview views support only var body: some View.", variable)
             }
         }
@@ -160,7 +162,7 @@ private final class Translator {
         nodeCount += 1
         guard let call = expression.as(FunctionCallExprSyntax.self),
               call.additionalTrailingClosures.isEmpty else {
-            throw unsupported("Expected a call to Text, VStack, HStack, or Button.", expression)
+            throw unsupported("Expected a call to a supported SwiftUI view.", expression)
         }
 
         if let member = call.calledExpression.as(MemberAccessExprSyntax.self), let base = member.base {
@@ -173,17 +175,18 @@ private final class Translator {
             throw unsupported("Use an unqualified SwiftUI component name.", call)
         }
         switch name {
-        case "VStack", "HStack":
+        case "VStack", "HStack", "ZStack", "ScrollView":
             guard let closure = call.trailingClosure, closure.signature == nil else {
                 throw unsupported("A stack needs a trailing closure containing supported views.", call)
             }
             let spacing: Int
             if call.arguments.isEmpty {
-                spacing = 8
-            } else if call.arguments.count == 1, let argument = call.arguments.first, argument.label?.text == "spacing" {
+                spacing = name == "ZStack" ? 0 : 8
+            } else if name == "VStack" || name == "HStack",
+                      call.arguments.count == 1, let argument = call.arguments.first, argument.label?.text == "spacing" {
                 spacing = try integer(argument.expression, range: 0...400)
             } else {
-                throw unsupported("Stacks accept only a spacing: argument.", call)
+                throw unsupported("Only VStack and HStack support a spacing: argument.", call)
             }
             let children = try closure.statements.map { item in
                 guard let child = item.item.as(ExprSyntax.self) else {
@@ -192,19 +195,48 @@ private final class Translator {
                 return try translateView(child, depth: depth + 1)
             }
             return ViewNode(type: name, spacing: spacing, children: children)
+        case "Spacer", "Divider":
+            guard call.arguments.isEmpty, call.trailingClosure == nil else {
+                throw unsupported("\(name)() supports an empty argument list.", call)
+            }
+            return ViewNode(type: name)
         case "Text":
             guard call.trailingClosure == nil else {
                 throw unsupported("Text only accepts a string literal.", call)
             }
-            let parts = try textParts(singleArgument(call), allowCount: visiting.count == 1 && initialCount != nil)
+            let argument = try singleArgument(call)
+            let identifier = tokens(argument).joined()
+            let parts: [TextPart]
+            if visiting.count == 1, case .text? = initialState[identifier] {
+                parts = [TextPart(state: identifier)]
+            } else {
+                parts = try textParts(argument, allowState: visiting.count == 1)
+            }
             return ViewNode(type: name, parts: parts)
         case "Button":
             guard let closure = call.trailingClosure, closure.signature == nil else {
                 throw unsupported("Button needs a trailing action closure.", call)
             }
-            let parts = try textParts(singleArgument(call), allowCount: false)
+            let parts = try textParts(singleArgument(call), allowState: false)
             return ViewNode(type: name, title: parts.compactMap(\.literal).joined(),
                             increment: try buttonIncrement(closure))
+        case "TextField", "Toggle":
+            guard visiting.count == 1, call.arguments.count == 2, call.trailingClosure == nil,
+                  let title = call.arguments.first, title.label == nil, let binding = call.arguments.last,
+                  binding.label?.text == (name == "TextField" ? "text" : "isOn") else {
+                throw unsupported("Use a literal title and a state binding on the entry view.", call)
+            }
+            let reference = tokens(binding.expression).joined()
+            let identifier = String(reference.dropFirst())
+            guard reference.hasPrefix("$"), let state = initialState[identifier] else {
+                throw unsupported("Use a binding to a declared @State property.", binding)
+            }
+            switch (name, state) {
+            case ("TextField", .text), ("Toggle", .toggle): break
+            default: throw unsupported("This control's state type does not match its binding.", binding)
+            }
+            let parts = try textParts(title.expression, allowState: false)
+            return ViewNode(type: name, title: parts.compactMap(\.literal).joined(), binding: identifier)
         default:
             if let definitions = views[name] {
                 guard definitions.count == 1, let definition = definitions.first else {
@@ -216,6 +248,25 @@ private final class Translator {
                 return try translateDefinition(definition, depth: depth + 1)
             }
             throw unsupported("\(name) is not supported in the preview.", call.calledExpression)
+        }
+    }
+
+    private func declareState(_ name: String, value: ExprSyntax) throws {
+        let scalars = name.utf8
+        let letters = { (value: UInt8) in (65...90).contains(value) || (97...122).contains(value) || value == 95 }
+        guard let first = scalars.first, letters(first), scalars.count <= 64,
+              scalars.allSatisfy({ letters($0) || (48...57).contains($0) }),
+              name != "__proto__", name != "constructor", name != "prototype",
+              initialState[name] == nil, name != "count" || initialCount == nil else {
+            throw unsupported("Use a unique, simple identifier for preview state.", value)
+        }
+        if name == "count" {
+            initialCount = try integer(value, range: -1_000_000...1_000_000)
+        } else if let flag = value.as(BooleanLiteralExprSyntax.self) {
+            initialState[name] = .toggle(flag.literal.text == "true")
+        } else {
+            let parts = try textParts(value, allowState: false)
+            initialState[name] = .text(parts.compactMap(\.literal).joined())
         }
     }
 
@@ -244,7 +295,7 @@ private final class Translator {
             style.cornerRadius = try integer(singleArgument(call), range: 0...400)
         case "font":
             style.font = try memberName(singleArgument(call), allowed: ["body", "title", "headline", "caption", "largeTitle"])
-        case "foregroundColor", "background":
+        case "foregroundColor", "foregroundStyle", "background":
             let color = try memberName(singleArgument(call), allowed: ["blue", "indigo", "orange", "red", "green", "gray", "white", "black"])
             if name == "background" { style.background = color } else { style.foregroundColor = color }
         default:
@@ -278,7 +329,7 @@ private final class Translator {
         return value
     }
 
-    private func textParts(_ expression: ExprSyntax, allowCount: Bool) throws -> [TextPart] {
+    private func textParts(_ expression: ExprSyntax, allowState: Bool) throws -> [TextPart] {
         guard let literal = expression.as(StringLiteralExprSyntax.self),
               literal.openingPounds == nil, literal.openingQuote.text == "\"" else {
             throw unsupported("Expected a single-line, double-quoted string.", expression)
@@ -287,11 +338,14 @@ private final class Translator {
             if let text = segment.as(StringSegmentSyntax.self), !text.content.text.contains("\\") {
                 return TextPart(literal: text.content.text)
             }
-            if let interpolation = segment.as(ExpressionSegmentSyntax.self),
-               allowCount, tokens(interpolation.expressions) == ["count"] {
-                return TextPart(state: "count")
+            if let interpolation = segment.as(ExpressionSegmentSyntax.self), allowState {
+                let expressions = tokens(interpolation.expressions)
+                if expressions.count == 1, let name = expressions.first,
+                   (name == "count" && initialCount != nil) || initialState[name] != nil {
+                    return TextPart(state: name)
+                }
             }
-            throw unsupported("Only plain text and state interpolation \\(count) are supported in Text.", segment)
+            throw unsupported("Text supports plain strings and interpolation of a declared preview state property.", segment)
         }
     }
 

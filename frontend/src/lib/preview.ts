@@ -15,13 +15,16 @@ const style = z.strictObject({
   cornerRadius: length.optional(),
 });
 
+const stateKey = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,63}$/)
+  .refine((name) => !["__proto__", "constructor", "prototype"].includes(name));
+
 const textPart = z.union([
   z.strictObject({ literal: z.string() }),
-  z.strictObject({ state: z.literal("count") }),
+  z.strictObject({ state: stateKey }),
 ]);
 
 interface Stack {
-  type: "VStack" | "HStack";
+  type: "VStack" | "HStack" | "ZStack" | "ScrollView";
   spacing: number;
   style: z.infer<typeof style>;
   children: ViewNode[];
@@ -32,15 +35,20 @@ const button = z.strictObject({
   type: z.literal("Button"), title: z.string(), style,
   increment: signed.optional(),
 });
+const control = z.strictObject({ type: z.enum(["TextField", "Toggle"]), title: z.string(), binding: stateKey, style });
+const decoration = z.strictObject({ type: z.enum(["Spacer", "Divider"]), style });
 
-export type ViewNode = Stack | z.infer<typeof text> | z.infer<typeof button>;
+export type ViewNode = Stack | z.infer<typeof text> | z.infer<typeof button> |
+  z.infer<typeof control> | z.infer<typeof decoration>;
 
 const view: z.ZodType<ViewNode> = z.lazy(() => z.union([
   z.strictObject({
-    type: z.enum(["VStack", "HStack"]), spacing: length, style, children: z.array(view).max(256),
+    type: z.enum(["VStack", "HStack", "ZStack", "ScrollView"]), spacing: length, style, children: z.array(view).max(256),
   }),
   text,
   button,
+  control,
+  decoration,
 ]));
 
 const diagnostic = z.strictObject({
@@ -52,6 +60,7 @@ const response = z.strictObject({
   version: z.literal(1),
   root: view.optional(),
   initialCount: signed.optional(),
+  initialState: z.record(stateKey, z.union([z.string(), z.boolean()])).optional(),
   diagnostics: z.array(diagnostic),
 }).refine((value) => Boolean(value.root) === (value.diagnostics.length === 0));
 

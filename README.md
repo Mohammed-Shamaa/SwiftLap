@@ -67,11 +67,12 @@ The current Studio saves drafts in the browser. The API currently has no Postgre
 | Feature | Supported syntax |
 | --- | --- |
 | Views | An entry `struct Name: View` with one `var body: some View`. If the entry file defines several views, `ContentView` is preferred. Other supported views can be called without arguments |
-| Layout | `VStack` and `HStack`, with optional integer `spacing:` |
-| Text | Single-line quoted strings, with optional `\(count)` interpolation in `Text` |
+| Layout | `VStack`, `HStack`, `ZStack`, vertical `ScrollView`, `Spacer()`, and `Divider()`. `VStack` and `HStack` accept integer `spacing:` |
+| Text | Single-line quoted strings and interpolation of supported state properties in `Text` |
 | Buttons | A literal title, followed by `{}`, `{ count += N }`, or `{ count -= N }` |
-| State | One optional `@State private var count = 0` on the entry view. The initial and rendered values are bounded to ±1,000,000 |
-| Modifiers | `padding`, `cornerRadius`, `font`, `foregroundColor`, `background` |
+| Form controls | `TextField("Name", text: $name)` and `Toggle("Alerts", isOn: $enabled)` with entry view bindings |
+| State | String and Boolean `@State` properties on the entry view, plus the optional integer `count` bounded to ±1,000,000 |
+| Modifiers | `padding`, `cornerRadius`, `font`, `foregroundColor`, `foregroundStyle`, `background` |
 
 Spacing, padding and corner radius use integer values from 0 to 400. Fonts support `.body`, `.title`, `.headline`, `.caption`, and `.largeTitle`. Colors support `.blue`, `.indigo`, `.orange`, `.red`, `.green`, `.gray`, `.white`, and `.black`. Styles are flattened onto the rendered view, so modifier order can differ from SwiftUI. The structured preview does not execute Swift, and unsupported expressions return diagnostics.
 

@@ -7,7 +7,9 @@ import ProjectStudio from "./studio";
 
 const legacyKey = "swiftlab-content-v1";
 const activeKey = "swiftlab-open-project";
+const draftPrefix = "swiftlab-pending:";
 export type Saved = "Saving…" | "Saved locally" | "Storage unavailable";
+export type DraftEdit = { path: string; content: string };
 
 function storedValue(key: string) {
   try {
@@ -25,6 +27,16 @@ function rememberProject(id: string) {
   }
 }
 
+function drafts(id: string): DraftEdit[] {
+  try {
+    const edits: unknown = JSON.parse(storedValue(draftPrefix + id) ?? "[]");
+    return Array.isArray(edits) ? edits.filter((edit): edit is DraftEdit =>
+      Boolean(edit && typeof edit.path === "string" && typeof edit.content === "string")) : [];
+  } catch {
+    return [];
+  }
+}
+
 export default function Projects() {
   const [project, setProject] = useState<Project>();
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
@@ -34,18 +46,26 @@ export default function Projects() {
   const active = useRef<Project | undefined>(undefined);
   const pending = useRef<number | undefined>(undefined);
   const opening = useRef(true);
+  const inFlight = useRef<Promise<void> | undefined>(undefined);
 
-  const persist = useCallback(async (updated: Project) => {
-    try {
-      await saveProject(updated);
-      if (active.current === updated) setSaved("Saved locally");
-    } catch {
+  const persist = useCallback((updated: Project) => {
+    const task = saveProject(updated).then(() => {
+      if (active.current !== updated) return;
+      try {
+        localStorage.removeItem(draftPrefix + updated.id);
+      } catch {
+        // IndexedDB has the saved copy.
+      }
+      setSaved("Saved locally");
+    }, () => {
       if (active.current === updated) setSaved("Storage unavailable");
-    }
+    });
+    inFlight.current = task;
+    return task;
   }, []);
 
   const flush = useCallback(() => {
-    if (pending.current === undefined) return;
+    if (pending.current === undefined) return inFlight.current;
     window.clearTimeout(pending.current);
     pending.current = undefined;
     if (active.current) return persist(active.current);
@@ -58,13 +78,20 @@ export default function Projects() {
         const library = await listProjects();
         const current = library.find((item) => item.id === storedValue(activeKey)) ?? library[0];
         const existing = current && await loadProject(current.id);
-        const restored = existing ?? newProject("Playground", storedValue(legacyKey) ?? undefined);
+        const recovered = new Map<string, string>(existing ? drafts(existing.id).map((edit) => [edit.path, edit.content]) : []);
+        const restored = existing ? {
+          ...existing,
+          files: existing.files.map((file) => {
+            const content = recovered.get(file.path);
+            return typeof file.content === "string" && content !== undefined ? { ...file, content } : file;
+          }),
+        } : newProject("Playground", storedValue(legacyKey) ?? undefined);
         if (disposed) return;
         active.current = restored;
         setProject(restored);
         setProjects(existing ? library : [...library, restored]);
         rememberProject(restored.id);
-        if (existing) setSaved("Saved locally");
+        if (existing && recovered.size === 0) setSaved("Saved locally");
         else void persist(restored);
       } catch {
         if (disposed) return;
@@ -92,10 +119,19 @@ export default function Projects() {
     };
   }, [flush, persist]);
 
-  function update(change: (current: Project) => Project) {
+  function update(change: (current: Project) => Project, edit?: DraftEdit) {
     if (!active.current) return;
     const updated = change(active.current);
     if (updated === active.current) return;
+    if (edit) {
+      try {
+        localStorage.setItem(draftPrefix + updated.id, JSON.stringify([
+          ...drafts(updated.id).filter((draft) => draft.path !== edit.path), edit,
+        ]));
+      } catch {
+        // Larger edits still persist through the IndexedDB save.
+      }
+    }
     window.clearTimeout(pending.current);
     active.current = updated;
     setProject(updated);
@@ -140,6 +176,7 @@ export default function Projects() {
     saved={saved}
     workspaceError={error}
     update={update}
+    commitEdits={flush}
     open={(id) => void activate(() => loadProject(id), false)}
     create={(name) => void activate(() => newProject(name), true)}
     importProject={(files) => void activate(() => importFolder(files), true)}

@@ -19,10 +19,33 @@ struct Preview: Codable {
     let version = 1
     var root: ViewNode?
     var initialCount: Int?
+    var initialState: [String: StateValue]?
     var diagnostics: [PreviewDiagnostic] = []
 
     enum CodingKeys: String, CodingKey {
-        case version, root, initialCount, diagnostics
+        case version, root, initialCount, initialState, diagnostics
+    }
+}
+
+enum StateValue: Codable {
+    case text(String)
+    case toggle(Bool)
+
+    init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer()
+        if let flag = try? value.decode(Bool.self) {
+            self = .toggle(flag)
+        } else {
+            self = .text(try value.decode(String.self))
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var value = encoder.singleValueContainer()
+        switch self {
+        case .text(let text): try value.encode(text)
+        case .toggle(let flag): try value.encode(flag)
+        }
     }
 }
 
@@ -46,5 +69,6 @@ struct ViewNode: Codable {
     var parts: [TextPart]?
     var title: String?
     var increment: Int?
+    var binding: String?
     var style = ViewStyle()
 }

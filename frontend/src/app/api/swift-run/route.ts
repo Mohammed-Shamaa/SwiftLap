@@ -1,9 +1,12 @@
+import { runSwiftSandbox } from "./sandbox";
+
 export const maxDuration = 40;
 
 export async function POST(request: Request) {
   const url = process.env.SWIFTLAB_RUNNER_URL;
   const token = process.env.SWIFTLAB_RUNNER_TOKEN;
-  if (!url || !token) return Response.json({ configured: false });
+  const snapshotId = process.env.SWIFTLAB_RUNNER_SNAPSHOT;
+  if (!snapshotId && (!url || !token)) return Response.json({ configured: false });
   if (request.headers.get("origin") !== new URL(request.url).origin) {
     return Response.json({ message: "Invalid request origin." }, { status: 403 });
   }
@@ -22,7 +25,8 @@ export async function POST(request: Request) {
       }
       chunks.push(value);
     }
-    const response = await fetch(new URL("/run", url), {
+    if (snapshotId) return await runSwiftSandbox(snapshotId, Buffer.concat(chunks));
+    const response = await fetch(new URL("/run", url!), {
       method: "POST",
       headers: { authorization: "Bearer " + token, "content-type": "application/json" },
       body: Buffer.concat(chunks),
@@ -33,3 +37,4 @@ export async function POST(request: Request) {
     return Response.json({ message: "Linux Swift runner is unavailable." }, { status: 503 });
   }
 }
+

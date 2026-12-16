@@ -123,18 +123,29 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
         /:\s*(?:SwiftUI\.)?View\b|\b(?:@StateObject|@ObservedObject|@EnvironmentObject)\b/.test(fileSource));
       if (!usesSwiftUI) {
         try {
-          const { SwiftWebRuntime } = await import("@/lib/swift-web-runtime");
+          const response = await fetch("/api/swift-run", {
+            method: "POST", headers: { "content-type": "application/json" },
+            body: JSON.stringify({ files }), signal: controller.signal,
+          });
+          const execution = await response.json();
+          if (!response.ok) throw new Error(execution.message ?? "Linux Swift runner is unavailable.");
+          let lines: string[];
+          if (execution.configured === false) {
+            const { SwiftWebRuntime } = await import("@/lib/swift-web-runtime");
+            lines = new SwiftWebRuntime([], "Console").runConsole(files.map((file) => file.source), workspace.entry);
+          } else {
+            lines = [execution.output];
+          }
           if (controller.signal.aborted) return;
-          const runtime = new SwiftWebRuntime([], "Console");
-          const lines = runtime.runConsole(files.map((file) => file.source), workspace.entry);
-          setConsoleLines(lines.length ? lines : ["Program completed with no output."]);
+          setConsoleLines(lines.some(Boolean) ? lines : ["Program completed with no output."]);
           setConsoleMode(true);
           setInteractive(undefined);
           setResult(undefined);
           setIssues([]);
           setBottomTab("console");
           setPanelOpen(true);
-          setState("success");
+          if (execution.exitCode) setIssues([{ message: "Swift failed. See Console for compiler or runtime output.", line: 1, column: 1 }]);
+          setState(execution.exitCode ? "error" : "success");
           return;
         } catch (error) {
           if (controller.signal.aborted) return;

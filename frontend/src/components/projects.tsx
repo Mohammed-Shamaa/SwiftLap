@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { importFolder, newProject, type Project, type ProjectSummary } from "@/lib/projects";
 import { listProjects, loadProject, saveProject } from "@/lib/project-storage";
 import ProjectStudio from "./studio";
@@ -8,8 +8,9 @@ import ProjectStudio from "./studio";
 const legacyKey = "swiftlab-content-v1";
 const activeKey = "swiftlab-open-project";
 const draftPrefix = "swiftlab-pending:";
-export type Saved = "Saving…" | "Saved locally" | "Storage unavailable";
+export type Saved = "Saving…" | "Saved locally" | "Saved to account" | "Storage unavailable";
 export type DraftEdit = { path: string; content: string };
+const localStorageAdapter = { list: listProjects, load: loadProject, save: saveProject };
 
 function storedValue(key: string) {
   try {
@@ -19,9 +20,9 @@ function storedValue(key: string) {
   }
 }
 
-function rememberProject(id: string) {
+function rememberProject(key: string, id: string) {
   try {
-    localStorage.setItem(activeKey, id);
+    localStorage.setItem(key, id);
   } catch {
     // Project files are saved independently in IndexedDB.
   }
@@ -37,7 +38,13 @@ function drafts(id: string): DraftEdit[] {
   }
 }
 
-export default function Projects() {
+export default function Projects({ storage = localStorageAdapter, accountId, AccountControls }: {
+  storage?: typeof localStorageAdapter;
+  accountId?: string;
+  AccountControls?: (props: { flush: () => Promise<boolean> | undefined }) => ReactNode;
+}) {
+  const selectionKey = accountId ? activeKey + ":" + accountId : activeKey;
+  const savedLabel = accountId ? "Saved to account" : "Saved locally";
   const [project, setProject] = useState<Project>();
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [saved, setSaved] = useState<Saved>("Saving…");
@@ -46,23 +53,29 @@ export default function Projects() {
   const active = useRef<Project | undefined>(undefined);
   const pending = useRef<number | undefined>(undefined);
   const opening = useRef(true);
-  const inFlight = useRef<Promise<void> | undefined>(undefined);
+  const inFlight = useRef<Promise<boolean> | undefined>(undefined);
 
   const persist = useCallback((updated: Project) => {
-    const task = saveProject(updated).then(() => {
-      if (active.current !== updated) return;
+    const task = Promise.resolve(inFlight.current).then(() => storage.save(updated)).then(() => {
+      if (active.current !== updated) return true;
       try {
         localStorage.removeItem(draftPrefix + updated.id);
       } catch {
         // IndexedDB has the saved copy.
       }
-      setSaved("Saved locally");
-    }, () => {
-      if (active.current === updated) setSaved("Storage unavailable");
+      setSaved(savedLabel);
+      setError("");
+      return true;
+    }, (failure: unknown) => {
+      if (active.current === updated) {
+        setSaved("Storage unavailable");
+        if (accountId) setError(failure instanceof Error ? failure.message : "Cloud save failed.");
+      }
+      return false;
     });
     inFlight.current = task;
     return task;
-  }, []);
+  }, [accountId, savedLabel, storage]);
 
   const flush = useCallback(() => {
     if (pending.current === undefined) return inFlight.current;
@@ -75,31 +88,32 @@ export default function Projects() {
     let disposed = false;
     async function start() {
       try {
-        const library = await listProjects();
-        const current = library.find((item) => item.id === storedValue(activeKey)) ?? library[0];
-        const existing = current && await loadProject(current.id);
-        const recovered = new Map<string, string>(existing ? drafts(existing.id).map((edit) => [edit.path, edit.content]) : []);
+        const library = await storage.list();
+        const current = library.find((item) => item.id === storedValue(selectionKey)) ?? library[0];
+        const existing = current && await storage.load(current.id);
+        const recovered = new Map<string, string>(existing && !accountId ? drafts(existing.id).map((edit) => [edit.path, edit.content]) : []);
         const restored = existing ? {
           ...existing,
           files: existing.files.map((file) => {
             const content = recovered.get(file.path);
             return typeof file.content === "string" && content !== undefined ? { ...file, content } : file;
           }),
-        } : newProject("Playground", storedValue(legacyKey) ?? undefined);
+        } : newProject("Playground", accountId ? undefined : storedValue(legacyKey) ?? undefined);
         if (disposed) return;
         active.current = restored;
         setProject(restored);
         setProjects(existing ? library : [...library, restored]);
-        rememberProject(restored.id);
-        if (existing && recovered.size === 0) setSaved("Saved locally");
+        rememberProject(selectionKey, restored.id);
+        if (existing && recovered.size === 0) setSaved(savedLabel);
         else void persist(restored);
       } catch {
         if (disposed) return;
-        const fallback = newProject("Playground", storedValue(legacyKey) ?? undefined);
+        const fallback = newProject("Playground", accountId ? undefined : storedValue(legacyKey) ?? undefined);
         active.current = fallback;
         setProject(fallback);
         setProjects([fallback]);
         setSaved("Storage unavailable");
+        if (accountId) setError("Could not load cloud projects. Refresh to try again.");
       } finally {
         if (!disposed) {
           opening.current = false;
@@ -117,13 +131,13 @@ export default function Projects() {
       document.removeEventListener("visibilitychange", onHidden);
       void flush();
     };
-  }, [flush, persist]);
+  }, [accountId, flush, persist, savedLabel, selectionKey, storage]);
 
   function update(change: (current: Project) => Project, edit?: DraftEdit) {
     if (!active.current) return;
     const updated = change(active.current);
     if (updated === active.current) return;
-    if (edit) {
+    if (edit && !accountId) {
       try {
         localStorage.setItem(draftPrefix + updated.id, JSON.stringify([
           ...drafts(updated.id).filter((draft) => draft.path !== edit.path), edit,
@@ -147,16 +161,16 @@ export default function Projects() {
     try {
       const next = await resolve();
       if (!next) throw new Error("This project could not be opened.");
-      await flush();
+      if (await flush() === false && accountId) throw new Error("Export your edits before switching projects.");
       active.current = next;
       setProject(next);
-      rememberProject(next.id);
+      rememberProject(selectionKey, next.id);
       if (store) {
         setProjects((all) => [...all, { id: next.id, name: next.name, entry: next.entry }]);
         setSaved("Saving…");
         await persist(next);
       } else {
-        setSaved("Saved locally");
+        setSaved(savedLabel);
       }
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "This project could not be opened.");
@@ -177,7 +191,8 @@ export default function Projects() {
     workspaceError={error}
     update={update}
     commitEdits={flush}
-    open={(id) => void activate(() => loadProject(id), false)}
+    accountControls={AccountControls && <AccountControls flush={flush} />}
+    open={(id) => void activate(() => storage.load(id), false)}
     create={(name) => void activate(() => newProject(name), true)}
     importProject={(files) => void activate(() => importFolder(files), true)}
   />;

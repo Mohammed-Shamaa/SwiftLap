@@ -1,12 +1,20 @@
 # SwiftLab Studio
 
+## Accounts and cloud projects
+
+Set `DATABASE_URL` to the PostgreSQL connection string from the Neon **Connect** dialog. Set `BETTER_AUTH_SECRET` to a persistent random secret of at least 32 characters and `BETTER_AUTH_URL` to the public site origin. Add these server-side variables to Vercel's Production environment and redeploy. SwiftLab initializes the account and project tables when the account API first connects, so the initial database role needs permission to create tables.
+
+For Google sign-in, create a **Web application** OAuth client in Google Cloud. Register `https://swift-lap.vercel.app/api/auth/callback/google` as an Authorized redirect URI and set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in Vercel. Redeploy after adding those values. For local auth testing, set `BETTER_AUTH_URL=http://localhost:3000` and use a separate database.
+
+Sign in to save projects to your account. Use **Copy browser projects** from the account menu to bring existing local projects into the account. Cloud project requests are limited to 3 MiB including encoding. Larger local projects can be exported as ZIP.
+
 SwiftLab is a browser IDE with a preview for a supported subset of SwiftUI. The included counter responds to the **+** and **−** buttons.
 
 ## Projects
 
 - **New Project** creates a SwiftUI iOS starter with an Xcode project and an `App` source folder. Put additional Swift files inside `App` to include them in the exported iOS target.
 - **Open Folder** imports up to 3,000 files or 100 MiB, with nested paths and binary assets preserved. The browser folder picker includes folders containing files. SwiftLab skips dependency caches and Git metadata. Text files up to 1 MiB are editable.
-- Use the project selector to reopen saved projects. Each browser keeps its workspace in IndexedDB. The project ZIP exports your current source and imported assets for backup or opening in Xcode.
+- Use the project selector to reopen saved projects. Guest projects stay in IndexedDB and signed-in projects are saved to PostgreSQL. The project ZIP exports your current source and imported assets for backup or opening in Xcode.
 - Choose a Swift file and select **Use for Preview** to change the entry point. **Run** sends the project's Swift text to the preview API and resolves supported parameterless SwiftUI views across up to 256 files and 512 KiB. Diagnostics point at the relevant source file.
 
 The web preview supports the components listed below. Native iOS builds and the iOS Simulator run with Xcode on macOS. Public execution of uploaded apps requires a separate, isolated macOS runtime. [Apple Xcode requirements](https://developer.apple.com/xcode/system-requirements/)
@@ -18,11 +26,11 @@ The web preview supports the components listed below. Native iOS builds and the 
 3. Open [SwiftLab Studio](http://localhost:3000).
 4. Change a label or the counter step and select **Run**. Each run starts from the state declared in the file. Select a row under **Problems** to jump to its position in the editor.
 
-Docker Compose binds the web app to localhost. Use `docker compose down` to stop it. Restarting the app preserves browser projects for that origin. For development, the optional `database` profile starts PostgreSQL. This release stores projects in the browser.
+Docker Compose binds the web app to localhost. Use `docker compose down` to stop it. Restarting the app preserves browser projects for that origin. The optional `database` profile starts PostgreSQL for development.
 
 ## Deploy to Render and Vercel
 
-Deploy the API first. Render runs ASP.NET Core and the SwiftSyntax executable in one Docker web service. Vercel hosts the Next.js Studio and forwards preview requests from its server to Render. The browser uses only the Studio's origin. This release uses browser storage for drafts and requires no hosted database.
+Deploy the API first. Render runs ASP.NET Core and the SwiftSyntax executable in one Docker web service. Vercel hosts the Next.js Studio, handles account requests, and forwards preview requests from its server to Render.
 
 ### Render
 
@@ -60,7 +68,7 @@ For a new Blueprint-managed service, `render.yaml` configures the same build and
 
 ### Neon PostgreSQL
 
-The current Studio saves drafts in the browser. The API currently has no PostgreSQL-backed storage, so you can deploy it before creating a Neon project. When adding server-side persistence, use a PostgreSQL connection string from **Connect** in the Neon console and keep it in the Render service's environment settings. Vercel only needs the Render API URL and preview token. [Get a connection string from Neon](https://neon.com/docs/connect/connect-from-any-app#get-a-connection-string-from-the-neon-console)
+Copy the PostgreSQL connection string from **Connect** in the Neon console into Vercel's server-side `DATABASE_URL` to enable accounts and project storage. [Get a connection string from Neon](https://neon.com/docs/connect/connect-from-any-app#get-a-connection-string-from-the-neon-console)
 
 ## Preview language
 

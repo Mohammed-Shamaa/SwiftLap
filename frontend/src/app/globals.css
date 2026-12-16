@@ -22,6 +22,16 @@ button:disabled { cursor: wait; opacity: .7; }
 .brand > span { border-left: 1px solid #434456; padding-left: 10px; color: var(--muted); font-size: 13px; }
 .brand-icon { justify-content: center; width: 33px; height: 33px; border-radius: 9px; background: #38305a; color: #d2c7ff; }
 .top-actions { gap: 18px; }
+.account-menu { position: relative; z-index: 10; }
+.account-menu > summary { cursor: pointer; font-size: 13px; white-space: nowrap; }
+.account-panel { position: absolute; top: calc(100% + 12px); right: 0; width: min(280px, 86vw); display: grid; gap: 10px; padding: 14px; border: 1px solid var(--border); border-radius: 8px; background: #191a25; box-shadow: 0 8px 24px #0006; }
+.account-panel form, .account-panel label { display: grid; gap: 6px; }
+.account-panel form { gap: 10px; }
+.account-panel h2 { font-size: 15px; font-weight: 650; }
+.account-panel p, .account-panel label { font-size: 12px; overflow-wrap: anywhere; }
+.account-panel :where(input, button) { width: 100%; padding: 7px 9px; border: 1px solid var(--border); border-radius: 5px; background: #222331; font-size: 12px; }
+.account-panel button[type="submit"] { background: #6c57da; color: white; }
+.account-panel [role="alert"] { color: #ffbac6; }
 .saved { color: var(--muted); font-size: 12px; }
 .run { background: #c8b9ff; color: #241748; padding: 8px 15px; border-radius: 7px; font-weight: 700; font-size: 13px; }
 .run:hover:enabled { background: #dbd1ff; }

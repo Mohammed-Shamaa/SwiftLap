@@ -1,5 +1,5 @@
-import Projects from "@/components/projects";
+import Accounts from "@/components/accounts";
 
 export default function Home() {
-  return <Projects />;
+  return <Accounts />;
 }

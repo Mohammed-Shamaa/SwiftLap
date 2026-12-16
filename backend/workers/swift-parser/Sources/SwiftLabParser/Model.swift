@@ -52,6 +52,8 @@ enum StateValue: Codable {
 struct ViewStyle: Codable {
     var padding: Int?
     var font: String?
+    var fontSize: Int?
+    var bold: Bool?
     var foregroundColor: String?
     var background: String?
     var cornerRadius: Int?

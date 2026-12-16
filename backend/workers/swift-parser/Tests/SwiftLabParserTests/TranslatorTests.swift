@@ -1,6 +1,31 @@
 import Testing
 @testable import SwiftLabParser
 
+@Test func rendersCounterTypography() throws {
+    let result = parsePreview(#"""
+        struct ContentView: View {
+            @State private var name = "SwiftLab"
+            @State private var count = 0
+            var body: some View {
+                VStack {
+                    Text("Welcome to SwiftLab!").font(.largeTitle).bold()
+                    Text("Hello, \(name)!").font(.title2)
+                    Text("\(count)").font(.system(size: 60)).bold().foregroundColor(.blue)
+                    Button("➕ Increase") { count += 1 }
+                }
+            }
+        }
+        """#)
+    #expect(result.diagnostics.isEmpty)
+    let children = try #require(result.root?.children)
+    #expect(children.count == 4)
+    #expect(children[0].style.bold == true)
+    #expect(children[1].style.font == "title2")
+    #expect(children[2].style.fontSize == 60)
+    #expect(children[2].style.foregroundColor == "blue")
+    #expect(children[3].increment == 1)
+}
+
 @Test func projectResolvesReferencedViewsAndReportsTheirFiles() throws {
     let entry = PreviewSource(path: "App/ContentView.swift", source: """
         import SwiftUI

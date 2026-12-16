@@ -9,7 +9,9 @@ const length = z.number().int().min(0).max(400);
 const color = z.enum(["blue", "indigo", "orange", "red", "green", "gray", "white", "black"]);
 const style = z.strictObject({
   padding: length.optional(),
-  font: z.enum(["body", "title", "headline", "caption", "largeTitle"]).optional(),
+  font: z.enum(["body", "title", "title2", "title3", "headline", "caption", "largeTitle"]).optional(),
+  fontSize: z.number().int().min(1).max(400).optional(),
+  bold: z.boolean().optional(),
   foregroundColor: color.optional(),
   background: color.optional(),
   cornerRadius: length.optional(),

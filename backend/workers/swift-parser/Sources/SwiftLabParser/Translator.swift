@@ -294,7 +294,23 @@ private final class Translator {
         case "cornerRadius":
             style.cornerRadius = try integer(singleArgument(call), range: 0...400)
         case "font":
-            style.font = try memberName(singleArgument(call), allowed: ["body", "title", "headline", "caption", "largeTitle"])
+            let argument = try singleArgument(call)
+            if let system = argument.as(FunctionCallExprSyntax.self),
+               tokens(system.calledExpression) == [".", "system"] {
+                guard system.arguments.count == 1, system.trailingClosure == nil,
+                      system.additionalTrailingClosures.isEmpty,
+                      let size = system.arguments.first, size.label?.text == "size" else {
+                    throw unsupported("Use .system(size:) with one integer size.", argument)
+                }
+                style.fontSize = try integer(size.expression, range: 1...400)
+                style.font = nil
+            } else {
+                style.font = try memberName(argument, allowed: ["body", "title", "title2", "title3", "headline", "caption", "largeTitle"])
+                style.fontSize = nil
+            }
+        case "bold":
+            guard call.arguments.isEmpty else { throw unsupported("Use .bold() without arguments.", call) }
+            style.bold = true
         case "foregroundColor", "foregroundStyle", "background":
             let color = try memberName(singleArgument(call), allowed: ["blue", "indigo", "orange", "red", "green", "gray", "white", "black"])
             if name == "background" { style.background = color } else { style.foregroundColor = color }

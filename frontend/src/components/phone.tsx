@@ -6,7 +6,7 @@ const colors = {
   blue: "#006ee6", indigo: "#5145cd", orange: "#bd4b00", red: "#c92a34",
   green: "#198048", gray: "#686779", white: "#fff", black: "#161421",
 };
-const fonts = { body: 17, title: 28, headline: 19, caption: 13, largeTitle: 34 };
+const fonts = { body: 17, title: 28, title2: 22, title3: 20, headline: 19, caption: 13, largeTitle: 34 };
 
 type StateValue = string | boolean | number;
 
@@ -19,8 +19,8 @@ function RenderView({ node, state, change, increment }: {
   const props = node.style;
   const style: CSSProperties = {
     padding: props.padding,
-    fontSize: props.font && fonts[props.font],
-    fontWeight: props.font === "headline" || props.font === "largeTitle" ? 650 : undefined,
+    fontSize: props.fontSize ?? (props.font && fonts[props.font]),
+    fontWeight: props.bold ? 700 : props.font === "headline" || props.font === "largeTitle" ? 650 : undefined,
     color: props.foregroundColor && colors[props.foregroundColor],
     backgroundColor: props.background && colors[props.background],
     borderRadius: props.cornerRadius,

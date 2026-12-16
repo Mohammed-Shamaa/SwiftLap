@@ -20,6 +20,7 @@ export function AiChat({ file, close, open }: { file?: FileContext; close: () =>
   const [photo, setPhoto] = useState<ImageAttachment>();
   const [includedPath, setIncludedPath] = useState<string>();
   const [sending, setSending] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [reading, setReading] = useState(false);
   const [error, setError] = useState("");
   const region = useRef<HTMLDivElement>(null);
@@ -32,7 +33,7 @@ export function AiChat({ file, close, open }: { file?: FileContext; close: () =>
   }, [open]);
   useEffect(() => {
     if (region.current) region.current.scrollTop = region.current.scrollHeight;
-  }, [messages, sending, error]);
+  }, [messages, sending, retrying, error]);
 
   async function selectImage(file: File) {
     setError("");
@@ -66,19 +67,29 @@ export function AiChat({ file, close, open }: { file?: FileContext; close: () =>
     const text = question.trim();
     const history = messages.slice(-12);
     const lastImage = photo ?? history.findLast((message) => message.image)?.image;
-    try {
+    const body = JSON.stringify({
+      history: history.map(({ role, text }) => ({ role, text })),
+      question: text,
+      image: lastImage,
+      file: file && includedPath === file.path ? { path: file.path, source: file.source.slice(0, 24_000) } : undefined,
+    });
+    const requestReply = async () => {
       const result = await fetch("/api/ai-chat", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          history: history.map(({ role, text }) => ({ role, text })),
-          question: text,
-          image: lastImage,
-          file: file && includedPath === file.path ? { path: file.path, source: file.source.slice(0, 24_000) } : undefined,
-        }),
+        body,
         signal: controller.signal,
       });
-      const reply = await result.json();
+      return { result, reply: await result.json() };
+    };
+    try {
+      let { result, reply } = await requestReply();
+      if (result.status === 503 && reply.retryable === true && !controller.signal.aborted) {
+        setRetrying(true);
+        await new Promise((resolve) => setTimeout(resolve, 900));
+        if (controller.signal.aborted) return;
+        ({ result, reply } = await requestReply());
+      }
       if (!result.ok) throw new Error(reply.message ?? "Could not get an answer.");
       setMessages((previous) => [
         ...previous.slice(-10),
@@ -90,7 +101,10 @@ export function AiChat({ file, close, open }: { file?: FileContext; close: () =>
     } catch (failure) {
       if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : "Could not get an answer.");
     } finally {
-      if (!controller.signal.aborted) setSending(false);
+      if (!controller.signal.aborted) {
+        setSending(false);
+        setRetrying(false);
+      }
     }
   }
 
@@ -109,7 +123,7 @@ export function AiChat({ file, close, open }: { file?: FileContext; close: () =>
           <div dir="auto">{message.text}</div>
         </div>
       )}
-      {sending && <p role="status">Thinking…</p>}
+      {sending && <p role="status">{retrying ? "Gemini is temporarily unavailable. Trying once more…" : "Thinking…"}</p>}
       {error && <p className="ai-error" role="alert">{error}</p>}
     </div>
     <form onSubmit={send} onPaste={(event) => {

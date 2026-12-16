@@ -92,6 +92,8 @@ export async function POST(request: Request) {
       generationConfig: { maxOutputTokens: 2048 },
     });
 
+    let temporaryFailure = false;
+    let quotaLimited = false;
     for (const model of models) {
       const quota = await accounts.pool.query(
         `INSERT INTO swiftlab_ai_usage (user_id, day, requests) VALUES ($1, (now() AT TIME ZONE 'UTC')::date, 1)
@@ -108,7 +110,15 @@ export async function POST(request: Request) {
           signal: AbortSignal.timeout(15_000),
         });
         if (!upstream.ok) {
-          if (upstream.status === 404 || upstream.status === 429 || upstream.status >= 500) continue;
+          if (upstream.status === 404) continue;
+          if (upstream.status === 429) {
+            quotaLimited = true;
+            continue;
+          }
+          if (upstream.status === 408 || upstream.status >= 500) {
+            temporaryFailure = true;
+            continue;
+          }
           if (upstream.status === 401 || upstream.status === 403) {
             return response({ message: "Gemini access is unavailable. Check the server API key and its permissions." }, 503);
           }
@@ -122,10 +132,16 @@ export async function POST(request: Request) {
         if (text) return response({ text: text.slice(0, 10_000), model });
         return response({ message: "Gemini did not return a reply. Try rephrasing the question." }, 422);
       } catch {
-        // A temporary network failure can be recovered by the next configured model.
+        temporaryFailure = true;
       }
     }
-    return response({ message: "The configured Gemini models are unavailable right now. Check their availability and API quota." }, 503);
+    if (quotaLimited) {
+      return response({ message: "Gemini is limiting requests right now. Try again once your quota is available." }, 429);
+    }
+    if (temporaryFailure) {
+      return response({ message: "Gemini is temporarily unavailable. Please try again shortly.", retryable: true }, 503);
+    }
+    return response({ message: "The configured Gemini models are unavailable for this API key." }, 503);
   } catch (error) {
     if (error instanceof RangeError) return response({ message: "The attachment is too large." }, 413);
     if (error instanceof SyntaxError) return response({ message: "Invalid chat request." }, 400);

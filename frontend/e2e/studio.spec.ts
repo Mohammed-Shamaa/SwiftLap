@@ -85,7 +85,11 @@ test("applies a Swift syntax fix and reruns the preview", async ({ page }) => {
   const code = page.getByRole("textbox", { name: /ContentView.swift/ });
   await code.focus();
   await page.keyboard.press("ControlOrMeta+A");
-  await page.keyboard.insertText('struct ContentView: View { var body: some View { Text("Café") }');
+  await code.evaluate((input, contents) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", contents);
+    input.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  }, 'struct ContentView: View { var body: some View { Text("Café") }');
   await page.getByRole("button", { name: "Run", exact: true }).click();
   await page.getByRole("button", { name: /Apply fix/ }).click();
   await expect(page.getByRole("region", { name: "Phone preview" }).getByText("Café", { exact: true })).toBeVisible();

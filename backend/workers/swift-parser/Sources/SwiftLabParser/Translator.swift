@@ -89,7 +89,6 @@ private final class Translator {
     private let entry: PreviewDocument
     private var document: PreviewDocument
     private var views: [String: [ViewDefinition]] = [:]
-    private var validated: Set<ObjectIdentifier> = []
     private var visiting: Set<String> = []
     private var initialCount: Int?
     private var initialState: [String: StateValue] = [:]
@@ -98,7 +97,6 @@ private final class Translator {
     init(entry: PreviewDocument, documents: [PreviewDocument]) {
         self.entry = entry
         document = entry
-        validated.insert(ObjectIdentifier(entry))
         for source in documents {
             for statement in source.tree.statements {
                 guard let declaration = statement.item.as(StructDeclSyntax.self),
@@ -129,10 +127,6 @@ private final class Translator {
         document = definition.document
         defer { document = previous }
 
-        if validated.insert(ObjectIdentifier(document)).inserted,
-           let issue = document.syntaxIssues().first {
-            throw issue
-        }
         let view = definition.declaration
         let name = view.name.text
         guard visiting.insert(name).inserted else {

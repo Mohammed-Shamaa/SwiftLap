@@ -52,6 +52,24 @@ async function readBody(request: Request) {
   }
 }
 
+async function rejectionKind(upstream: Response) {
+  const result = await upstream.json().catch(() => null);
+  const error = result?.error;
+  const details = Array.isArray(error?.details) ? error.details : [];
+  const message = typeof error?.message === "string" ? error.message : "";
+  if (details.some((detail: { reason?: unknown } | null) =>
+    detail?.reason === "API_KEY_INVALID" || detail?.reason === "API_KEY_SERVICE_BLOCKED" ||
+    detail?.reason === "API_KEY_HTTP_REFERRER_BLOCKED" || detail?.reason === "API_KEY_IP_ADDRESS_BLOCKED") ||
+      /API key (?:not valid|expired|was reported as leaked|is invalid)/i.test(message)) {
+    return "credentials";
+  }
+  if (upstream.status === 403 ||
+      (/\bmodel\b/i.test(message) && /not found|not supported|not available|unsupported|does not exist|free tier|paid tier/i.test(message))) {
+    return "model";
+  }
+  return "request";
+}
+
 export async function POST(request: Request) {
   const key = process.env.GoogleAI__ApiKey?.trim();
   if (process.env.GoogleAI__Enabled?.trim().toLowerCase() !== "true" || !key) {
@@ -92,8 +110,7 @@ export async function POST(request: Request) {
       generationConfig: { maxOutputTokens: 2048 },
     });
 
-    let temporaryFailure = false;
-    let quotaLimited = false;
+    let lastServiceFailure: "temporary" | "quota" | undefined;
     for (const model of models) {
       const quota = await accounts.pool.query(
         `INSERT INTO swiftlab_ai_usage (user_id, day, requests) VALUES ($1, (now() AT TIME ZONE 'UTC')::date, 1)
@@ -112,14 +129,17 @@ export async function POST(request: Request) {
         if (!upstream.ok) {
           if (upstream.status === 404) continue;
           if (upstream.status === 429) {
-            quotaLimited = true;
+            lastServiceFailure = "quota";
             continue;
           }
           if (upstream.status === 408 || upstream.status >= 500) {
-            temporaryFailure = true;
+            lastServiceFailure = "temporary";
             continue;
           }
-          if (upstream.status === 401 || upstream.status === 403) {
+          const kind = upstream.status === 400 || upstream.status === 403
+            ? await rejectionKind(upstream) : "request";
+          if (kind === "model") continue;
+          if (upstream.status === 401 || kind === "credentials") {
             return response({ message: "Gemini access is unavailable. Check the server API key and its permissions." }, 503);
           }
           return response({ message: "Gemini rejected the request. Try a shorter message or a different image." }, 502);
@@ -132,13 +152,13 @@ export async function POST(request: Request) {
         if (text) return response({ text: text.slice(0, 10_000), model });
         return response({ message: "Gemini did not return a reply. Try rephrasing the question." }, 422);
       } catch {
-        temporaryFailure = true;
+        lastServiceFailure = "temporary";
       }
     }
-    if (quotaLimited) {
+    if (lastServiceFailure === "quota") {
       return response({ message: "Gemini is limiting requests right now. Try again once your quota is available." }, 429);
     }
-    if (temporaryFailure) {
+    if (lastServiceFailure === "temporary") {
       return response({ message: "Gemini is temporarily unavailable. Please try again shortly.", retryable: true }, 503);
     }
     return response({ message: "The configured Gemini models are unavailable for this API key." }, 503);

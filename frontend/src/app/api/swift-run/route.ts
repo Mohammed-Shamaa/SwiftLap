@@ -1,3 +1,4 @@
+import { activeSwiftSnapshot } from "@/lib/swift-snapshot";
 import { runSwiftSandbox } from "./sandbox";
 
 export const maxDuration = 40;
@@ -25,7 +26,10 @@ export async function POST(request: Request) {
       }
       chunks.push(value);
     }
-    if (snapshotId) return await runSwiftSandbox(snapshotId, Buffer.concat(chunks));
+    if (snapshotId) {
+      const active = await activeSwiftSnapshot(snapshotId);
+      return await runSwiftSandbox(active ?? snapshotId, Buffer.concat(chunks));
+    }
     const response = await fetch(new URL("/run", url!), {
       method: "POST",
       headers: { authorization: "Bearer " + token, "content-type": "application/json" },

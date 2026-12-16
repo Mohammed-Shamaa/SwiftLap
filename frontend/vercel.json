@@ -3,5 +3,11 @@
   "framework": "nextjs",
   "fluid": true,
   "installCommand": "npm ci",
-  "buildCommand": "npm run build"
+  "buildCommand": "npm run build",
+  "crons": [
+    {
+      "path": "/api/swift-renew",
+      "schedule": "0 8 * * *"
+    }
+  ]
 }

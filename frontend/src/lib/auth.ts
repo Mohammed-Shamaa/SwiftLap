@@ -60,6 +60,13 @@ async function prepareSchema({ auth, pool }: ReturnType<typeof createAccountServ
         PRIMARY KEY (owner_id, id)
       )
     `);
+    await lock.query(`
+      CREATE TABLE IF NOT EXISTS swiftlab_runner_snapshot (
+        singleton boolean PRIMARY KEY CHECK (singleton),
+        snapshot_id text NOT NULL,
+        expires_at timestamptz NOT NULL
+      )
+    `);
     await lock.query("COMMIT");
   } catch (error) {
     await lock.query("ROLLBACK").catch(() => {});

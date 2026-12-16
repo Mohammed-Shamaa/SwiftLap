@@ -1,0 +1,155 @@
+"use client";
+
+import { ChevronRight, Minus, Plus, X } from "lucide-react";
+import { useCallback, useMemo, useState, type CSSProperties } from "react";
+import { previewAssets } from "@/lib/preview-assets";
+import type { ProjectFile } from "@/lib/projects";
+import type { SwiftWebRuntime, WebView } from "@/lib/swift-web-runtime";
+
+const symbols = {
+  "chevron.right": { icon: ChevronRight, name: "Next" }, xmark: { icon: X, name: "Close" },
+  minus: { icon: Minus, name: "Decrease quantity" }, plus: { icon: Plus, name: "Increase quantity" },
+};
+const fontSizes = { largeTitle: 34, title: 28, title2: 22, title3: 20, headline: 19, body: 17, caption: 13 };
+const fontWeights = { regular: 400, medium: 500, semibold: 600, bold: 700 };
+
+function PreviewImage({ data, name, style }: { data?: Blob; name: string; style: CSSProperties }) {
+  const setImage = useCallback((element: HTMLImageElement | null) => {
+    if (!element || !data) return;
+    const url = URL.createObjectURL(data);
+    element.src = url;
+    return () => URL.revokeObjectURL(url);
+  }, [data]);
+  if (!data) return <span style={style} role="img" aria-label={`Missing image: ${name}`}>{name}</span>;
+  // eslint-disable-next-line @next/next/no-img-element -- previews use a local blob URL.
+  return <img alt={name} ref={setImage} style={{ maxWidth: "100%", ...style }} />;
+}
+
+function word(value: unknown) {
+  if (typeof value === "string") return value;
+  if (typeof value === "object" && value !== null && "name" in value && typeof value.name === "string") return value.name;
+  return undefined;
+}
+
+function valueFor<T>(table: Record<string, T>, name: string | undefined): T | undefined {
+  return name && Object.hasOwn(table, name) ? table[name] : undefined;
+}
+
+function visualStyle(node: WebView): CSSProperties {
+  const settings = node.settings;
+  const n = (key: string) => {
+    const value = settings.get(key);
+    return typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.min(800, value)) : undefined;
+  };
+  const pad = (edge: string, axis: "vertical" | "horizontal") =>
+    n("padding:" + edge) ?? n("padding:" + axis) ?? n("padding:all");
+  const alignment = word(settings.get("alignment"));
+  return {
+    alignItems: alignment === "leading" || alignment === "top" ? "flex-start" : alignment === "trailing" || alignment === "bottom" ? "flex-end" : undefined,
+    textAlign: alignment === "leading" ? "left" : alignment === "trailing" ? "right" : undefined,
+    width: n("width") ?? (word(settings.get("maxWidth")) === "infinity" ? "100%" : undefined),
+    height: n("height"), minWidth: n("minWidth"), minHeight: n("minHeight"),
+    paddingTop: pad("top", "vertical"), paddingBottom: pad("bottom", "vertical"),
+    paddingLeft: pad("leading", "horizontal"), paddingRight: pad("trailing", "horizontal"),
+    gap: n("spacing"),
+    fontSize: n("fontSize") ?? valueFor(fontSizes, word(settings.get("font"))),
+    fontWeight: valueFor(fontWeights, word(settings.get("fontWeight"))),
+    color: word(settings.get("foregroundStyle")) ?? word(settings.get("tint")),
+    backgroundColor: word(settings.get("background")),
+    borderRadius: n("cornerRadius"),
+    objectFit: settings.get("objectFit") === "cover" ? "cover" : settings.get("objectFit") === "contain" ? "contain" : undefined,
+  };
+}
+
+function buttonLabel(node: WebView): string | undefined {
+  const custom = word(node.settings.get("accessibilityLabel"));
+  if (custom) return custom;
+  if (node.children.length === 1 && node.children[0].symbol) {
+    return valueFor(symbols, node.children[0].symbol)?.name;
+  }
+}
+
+function RenderInteractive({ node, assets, perform, afterButton }: {
+  node: WebView;
+  assets: ReadonlyMap<string, Blob>;
+  perform: (action: () => void) => void;
+  afterButton?: () => void;
+}) {
+  const style = visualStyle(node);
+  const child = (item: WebView, key: number | string, after = afterButton) => (
+    <RenderInteractive key={key} node={item} assets={assets} perform={perform} afterButton={after} />
+  );
+  const children = node.children.map((item, index) => child(item, index));
+  switch (node.name) {
+    case "Text": return <span className="live-text" style={style}>{node.text}</span>;
+    case "Image": {
+      if (node.asset) return <PreviewImage data={assets.get(node.asset)} name={node.asset} style={style} />;
+      const Icon = valueFor(symbols, node.symbol)?.icon;
+      return Icon ? <Icon size={Number(style.fontSize) || 17} style={style} aria-hidden="true" /> : null;
+    }
+    case "Button": return <button className="live-button" style={style} disabled={node.settings.get("disabled") === true}
+      type="button" aria-label={buttonLabel(node)} onClick={() => perform(() => { node.action?.(); afterButton?.(); })}>
+      {children}
+    </button>;
+    case "Spacer": return <span className="live-spacer" style={style} aria-hidden="true" />;
+    case "Divider": return <hr className="live-rule" style={style} />;
+    case "Color":
+    case "Rectangle": return <div className="live-shape" style={style} aria-hidden="true" />;
+    case "ScrollView": return <div className="live-scroll" style={style}>{children}</div>;
+    case "HStack": return <div className="live-stack live-horizontal" style={style}>{children}</div>;
+    case "ZStack": return <div className="live-overlay" style={style}>{children}</div>;
+    case "ToolbarItem": return <div className="live-toolbar" style={style}>{children}</div>;
+    case "Root": return <div className="live-root" style={style}>{children}</div>;
+    case "navigationDestination":
+      return <div className="live-navigation">{node.children.slice(1).map((item, index) => child(item, index))}</div>;
+    case "sheet": {
+      const content = node.children[1];
+      const panelStyle = content ? visualStyle(content) : undefined;
+      return <div className="live-presentation">
+        <div className="live-underlay" inert>{children[0]}</div>
+        <div className="live-backdrop live-sheet-backdrop" onClick={(event) => {
+          if (event.currentTarget === event.target && node.dismiss) perform(node.dismiss);
+        }}>
+          <div className="live-sheet" role="dialog" aria-modal="true" aria-label="Sheet"
+            style={{ borderRadius: panelStyle?.borderRadius, backgroundColor: panelStyle?.backgroundColor }}>
+            {content?.settings.has("presentationDragIndicator") && <span className="live-sheet-grab" aria-hidden="true" />}
+            {children.slice(1)}
+          </div>
+        </div>
+      </div>;
+    }
+    case "alert":
+      return <div className="live-presentation">
+        <div className="live-underlay" inert>{children[0]}</div>
+        <div className="live-backdrop">
+          <div className="live-alert" role="alertdialog" aria-modal="true" aria-label={node.text}>
+            <strong>{node.text}</strong>
+            {node.message?.map((item, index) => child(item, index))}
+            <div className="live-alert-actions">{node.children.slice(1).map((item, index) => child(item, index, node.dismiss))}</div>
+          </div>
+        </div>
+      </div>;
+    default: return <div className="live-stack" style={style}>{children}</div>;
+  }
+}
+
+export function InteractivePhone({ runtime, initial, files }: {
+  runtime: SwiftWebRuntime; initial: WebView; files: readonly ProjectFile[];
+}) {
+  const [tree, setTree] = useState(initial);
+  const [error, setError] = useState("");
+  const assets = useMemo(() => previewAssets(files), [files]);
+  const perform = (action: () => void) => {
+    try {
+      runtime.perform(action);
+      setTree(runtime.render());
+      setError("");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "The SwiftUI action failed.");
+    }
+  };
+  return <div className="live-app">
+    <RenderInteractive node={tree} assets={assets} perform={perform} />
+    {error && <p className="live-error" role="alert">{error}</p>}
+  </div>;
+}

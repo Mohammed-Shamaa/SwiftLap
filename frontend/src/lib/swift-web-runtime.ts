@@ -1,0 +1,478 @@
+import { parseSwiftDeclarations, parseSwiftExpression, type Declaration, type Expression, type Statement } from "./swift-web-syntax";
+
+type Primitive = string | number | boolean | null;
+type Value = Primitive | Value[] | Instance | TypeValue | EnumValue | Binding | Callable | WebView;
+type Callable = (args: EvaluatedArgument[], key: string, dismiss?: () => void) => Value;
+type EvaluatedArgument = { label?: string; value: Value };
+type Scope = { values: Map<string, Value>; parent?: Scope; dismiss?: () => void };
+type TypeValue = { kind: "type"; name: string };
+type EnumValue = { kind: "enum"; name: string };
+type Binding = { kind: "binding"; get: () => Value; set: (value: Value) => void };
+type Instance = { kind: "instance"; name: string; scope: Scope };
+
+type StyleValue = Primitive | EnumValue;
+export type WebView = {
+  kind: "view";
+  name: string;
+  text?: string;
+  asset?: string;
+  symbol?: string;
+  children: WebView[];
+  settings: Map<string, StyleValue>;
+  action?: () => void;
+  dismiss?: () => void;
+  message?: WebView[];
+};
+
+const primitives = new Set(["Text", "Button", "Image", "VStack", "HStack", "ZStack", "ScrollView", "Spacer", "Divider", "Rectangle", "Color", "ToolbarItem"]);
+const types = new Set(["Decimal", "Color", "NumberFormatter", "NSDecimalNumber", "Locale", "RoundedRectangle"]);
+const colors: Record<string, string> = {
+  white: "#fff", black: "#161421", clear: "transparent", primary: "#242135", gray: "#686779",
+  green: "#198048", blue: "#006ee6", orange: "#bd4b00", red: "#c92a34", indigo: "#5145cd",
+};
+const localState = new Set(["State", "StateObject"]);
+const currency = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+
+function kind<K extends string>(value: Value, name: K): value is Extract<Value, { kind: K }> {
+  return typeof value === "object" && value !== null && !Array.isArray(value) && "kind" in value && value.kind === name;
+}
+
+function scope(parent?: Scope, dismiss?: () => void): Scope {
+  return { values: new Map(), parent, dismiss: dismiss ?? parent?.dismiss };
+}
+
+function owner(environment: Scope | undefined, name: string): Scope | undefined {
+  for (let current = environment; current; current = current.parent) {
+    if (current.values.has(name)) return current;
+  }
+}
+
+function number(value: Value) {
+  if (typeof value !== "number" && typeof value !== "string") throw new Error("Expected a number");
+  const result = Number(value);
+  if (!Number.isFinite(result) || Math.abs(result) > 1_000_000_000) throw new Error("Swift preview number is out of range");
+  return result;
+}
+
+function label(value: Value): string {
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return String(value);
+  if (kind(value, "enum")) return value.name;
+  if (value === null) return "";
+  throw new Error("Expected a text value");
+}
+
+function view(name: string, children: WebView[] = []): WebView {
+  return { kind: "view", name, children, settings: new Map() };
+}
+
+function views(value: Value): WebView[] {
+  if (Array.isArray(value)) return value.flatMap(views);
+  if (kind(value, "view")) return [value];
+  if (value === null) return [];
+  throw new Error("Expected a SwiftUI view");
+}
+
+function setting(value: Value): StyleValue {
+  if (kind(value, "enum")) return value;
+  if (value === null || typeof value === "number" || typeof value === "string" || typeof value === "boolean") return value;
+  throw new Error("Unsupported SwiftUI setting");
+}
+
+function color(value: Value): string {
+  const name = label(value);
+  if (!kind(value, "enum")) return name;
+  if (Object.hasOwn(colors, name)) return colors[name];
+  throw new Error(`Unsupported color '${name}'`);
+}
+
+function evaluateArgs(args: EvaluatedArgument[]) {
+  return {
+    positional: args.filter((arg) => arg.label === undefined).map((arg) => arg.value),
+    named: new Map(args.filter((arg) => arg.label !== undefined).map((arg) => [arg.label!, arg.value])),
+  };
+}
+
+function call(value: Value, args: EvaluatedArgument[], key: string, dismiss?: () => void) {
+  if (typeof value !== "function") throw new Error("Expected a supported Swift function");
+  return value(args, key, dismiss);
+}
+
+function close(binding: Value): () => void {
+  if (!kind(binding, "binding")) throw new Error("Expected a SwiftUI binding");
+  return () => binding.set(binding.get() === true ? false : null);
+}
+
+export class SwiftWebRuntime {
+  private readonly declarations = new Map<string, Declaration>();
+  private readonly extensions = new Map<string, Declaration>();
+  private readonly state = new Map<string, Value>();
+  private readonly staticValues = new Map<string, Value>();
+  private readonly global = scope();
+  private readonly interpolations = new Map<string, Expression>();
+  private readonly activeState = new Set<string>();
+  private budget = 35_000;
+
+  constructor(sources: string[], private readonly entry: string) {
+    if (sources.length > 32 || sources.reduce((total, source) => total + source.length, 0) > 128_000) {
+      throw new Error("This interactive Swift preview exceeds its source limit");
+    }
+    for (const declaration of parseSwiftDeclarations(sources)) {
+      const declarations = declaration.kind === "extension" ? this.extensions : this.declarations;
+      if (declarations.has(declaration.name)) throw new Error(`Duplicate declaration '${declaration.name}'`);
+      declarations.set(declaration.name, declaration);
+    }
+  }
+
+  render(): WebView {
+    this.budget = 35_000;
+    this.activeState.clear();
+    const result = view("Root", views(this.construct(this.entry, [], "root")));
+    for (const key of this.state.keys()) {
+      if (!this.activeState.has(key)) this.state.delete(key);
+    }
+    return result;
+  }
+  perform(action: () => void) {
+    this.budget = 35_000;
+    action();
+  }
+  private step() {
+    if (--this.budget < 0) throw new Error("The interactive Swift preview exceeded its execution limit");
+  }
+  private read(environment: Scope, name: string): Value {
+    const existing = owner(environment, name);
+    if (existing) {
+      const value = existing.values.get(name)!;
+      return kind(value, "binding") ? value.get() : value;
+    }
+    if (name.startsWith("$")) {
+      const target = owner(environment, name.slice(1))?.values.get(name.slice(1)) ?? null;
+      if (kind(target, "binding")) return target;
+    }
+    if (types.has(name) || this.declarations.has(name)) return { kind: "type", name };
+    if (primitives.has(name) || name === "ForEach" || name === "NavigationStack") {
+      return (args, key) => this.component(name, args, key);
+    }
+    throw new Error(`Unsupported Swift identifier '${name}'`);
+  }
+  private makeClosure(expression: Extract<Expression, { kind: "closure" }>, environment: Scope): Callable {
+    return (args, key, dismiss) => {
+      const local = scope(environment, dismiss);
+      args.forEach(({ value }, index) => {
+        local.values.set(`$${index}`, value);
+        const param = expression.parameters[index];
+        if (param) local.values.set(param, value);
+      });
+      return this.run(expression.body, local, key);
+    };
+  }
+  private run(statements: Statement[], environment: Scope, key: string): Value {
+    const result = this.statements(statements, environment, key);
+    if ("returned" in result) return result.returned;
+    return result.values.length === 1 ? result.values[0] : result.values;
+  }
+  private statements(statements: Statement[], environment: Scope, key: string): { returned: Value } | { values: Value[] } {
+    const values: Value[] = [];
+    for (const [index, statement] of statements.entries()) {
+      const location = `${key}/${index}`;
+      this.step();
+      switch (statement.kind) {
+        case "expression": {
+          const value = this.evaluate(statement.value, environment, location);
+          if (value !== null) values.push(value);
+          break;
+        }
+        case "bind":
+          environment.values.set(statement.name, this.evaluate(statement.value, environment, location));
+          break;
+        case "return":
+          return { returned: statement.value ? this.evaluate(statement.value, environment, location) : null };
+        case "guard":
+          if (!this.evaluate(statement.test, environment, location)) return this.statements(statement.failure, environment, location);
+          break;
+        case "if": {
+          const value = this.evaluate(statement.test, environment, location);
+          const local = scope(environment);
+          if (statement.binding && value !== null) local.values.set(statement.binding, value);
+          const truth = statement.binding ? value !== null : Boolean(value);
+          const branch = this.statements(truth ? statement.yes : statement.no, local, location);
+          if ("returned" in branch) return branch;
+          values.push(...branch.values);
+          break;
+        }
+      }
+    }
+    return { values };
+  }
+
+  private evaluate(expression: Expression, environment: Scope, key: string): Value {
+    this.step();
+    switch (expression.kind) {
+      case "literal": return expression.value;
+      case "string": return expression.source.replace(/\\\(([^()]*)\)/g, (_, source: string) => {
+        let parsed = this.interpolations.get(source);
+        if (!parsed) {
+          parsed = parseSwiftExpression(source);
+          this.interpolations.set(source, parsed);
+        }
+        return label(this.evaluate(parsed, environment, key));
+      }).replace(/\\(["\\n])/g, (_, char: string) => char === "n" ? "\n" : char);
+      case "name": return this.read(environment, expression.name);
+      case "array": return expression.items.map((item) => this.evaluate(item, environment, key));
+      case "member": return expression.base
+        ? this.member(this.evaluate(expression.base, environment, key), expression.name, environment, key)
+        : { kind: "enum", name: expression.name };
+      case "index": {
+        const array = this.evaluate(expression.base, environment, key);
+        if (!Array.isArray(array)) throw new Error("Expected a Swift array");
+        return array[number(this.evaluate(expression.index, environment, key))] ?? null;
+      }
+      case "conditional": return this.evaluate(
+        this.evaluate(expression.test, environment, key) ? expression.yes : expression.no, environment, key);
+      case "closure": return this.makeClosure(expression, environment);
+      case "binary": return this.binary(expression, environment, key);
+      case "call": {
+        const target = this.evaluate(expression.callee, environment, key + "/callee");
+        const args = expression.args.map(({ label, value }, i) => ({ label, value: this.evaluate(value, environment, `${key}/arg${i}`) }));
+        if (kind(target, "type")) return this.construct(target.name, args, key, environment.dismiss);
+        if (kind(target, "enum")) {
+          if (target.name === "height" || target.name === "system") return args.map(({ value }) => value);
+          throw new Error(`Unsupported Swift member call '.${target.name}'`);
+        }
+        return call(target, args, key, environment.dismiss);
+      }
+    }
+  }
+
+  private reference(expression: Expression, environment: Scope, key: string): Binding {
+    let target: Scope | undefined;
+    let name: string;
+    if (expression.kind === "name") {
+      name = expression.name;
+      target = owner(environment, name);
+    } else if (expression.kind === "member" && expression.base) {
+      name = expression.name;
+      const instance = this.evaluate(expression.base, environment, key);
+      if (kind(instance, "instance")) target = instance.scope;
+    } else throw new Error("Unsupported Swift assignment");
+    if (!target) throw new Error(`Unknown assignment target '${name}'`);
+    const current = target;
+    const binding = current.values.get(name) ?? null;
+    if (kind(binding, "binding")) return binding;
+    return { kind: "binding", get: () => current.values.get(name) ?? null, set: (value) => { current.values.set(name, value); } };
+  }
+
+  private binary(expression: Extract<Expression, { kind: "binary" }>, environment: Scope, key: string): Value {
+    const { operator, left, right } = expression;
+    if (operator === "=" || operator === "+=" || operator === "-=") {
+      const target = this.reference(left, environment, key);
+      const value = this.evaluate(right, environment, key);
+      target.set(operator === "=" ? value : number(target.get()) + (operator === "+=" ? 1 : -1) * number(value));
+      return null;
+    }
+    const lhs = this.evaluate(left, environment, key);
+    if (operator === "??") return lhs ?? this.evaluate(right, environment, key);
+    const rhs = this.evaluate(right, environment, key);
+    switch (operator) {
+      case "==": return lhs === rhs;
+      case "!=": return lhs !== rhs;
+      case "+": return number(lhs) + number(rhs);
+      case "-": return number(lhs) - number(rhs);
+      case "*": return number(lhs) * number(rhs);
+      case "/": return number(number(lhs) / number(rhs));
+      case ">": return number(lhs) > number(rhs);
+      case "<": return number(lhs) < number(rhs);
+      case ">=": return number(lhs) >= number(rhs);
+      case "<=": return number(lhs) <= number(rhs);
+      default: throw new Error(`Unsupported Swift operator '${operator}'`);
+    }
+  }
+
+  private construct(name: string, args: EvaluatedArgument[], key: string, dismiss?: () => void): Value {
+    const { positional, named } = evaluateArgs(args);
+    switch (name) {
+      case "Color":
+        if (named.has("red")) return `rgb(${["red", "green", "blue"].map((c) => Math.round(255 * Math.max(0, Math.min(1, number(named.get(c) ?? 0))))).join(" ")})`;
+        return this.component(name, args, key);
+      case "Decimal": return number(named.get("string") ?? positional[0] ?? 0);
+      case "NSDecimalNumber": return number(named.get("decimal") ?? 0);
+      case "Locale": return label(named.get("identifier") ?? "en_US");
+      case "RoundedRectangle": return number(named.get("cornerRadius") ?? 0);
+      case "NumberFormatter": return { kind: "instance", name, scope: scope() };
+    }
+    const declaration = this.declarations.get(name);
+    if (!declaration) throw new Error(`Unsupported Swift type '${name}'`);
+    const body = declaration.properties.find((property) => property.name === "body")?.body;
+    const environment = scope(this.global, dismiss);
+    const instance: Instance = { kind: "instance", name, scope: environment };
+    let parameterIndex = 0;
+    for (const property of declaration.properties) {
+      if (property.isStatic || property.body) continue;
+      const { name: field, attributes, value } = property;
+      const initial = () => named.has(field) ? named.get(field)!
+        : attributes.includes("\\.dismiss") ? (() => { dismiss?.(); return null; }) as Callable
+          : value ? this.evaluate(value, environment, key + "/" + field) : positional[parameterIndex++] ?? null;
+      if (attributes.some((attribute) => localState.has(attribute))) {
+        const location = JSON.stringify([key, name, field]);
+        this.activeState.add(location);
+        if (!this.state.has(location)) this.state.set(location, initial());
+        environment.values.set(field, { kind: "binding", get: () => this.state.get(location) ?? null,
+          set: (update) => { this.state.set(location, update); } });
+      } else environment.values.set(field, initial());
+    }
+    for (const property of declaration.properties) {
+      if (property.body && !property.isStatic && property.name !== "body") {
+        environment.values.set(property.name, { kind: "binding",
+          get: () => this.run(property.body!, environment, key + "/" + property.name),
+          set: () => { throw new Error("Cannot assign a computed Swift property"); } });
+      }
+    }
+    for (const [method, definition] of declaration.methods) {
+      environment.values.set(method, this.makeClosure({ kind: "closure", ...definition }, environment));
+    }
+    return body ? this.run(body, environment, key + "/body") : instance;
+  }
+
+  private member(value: Value, name: string, environment: Scope, key: string): Value {
+    if (value === null) return null;
+    if (kind(value, "view")) return (args, callKey) => this.modifier(value, name, args, callKey);
+    if (kind(value, "enum") || typeof value === "string" && value.startsWith("rgb(")) {
+      if (name === "opacity" || name === "ignoresSafeArea") return () => value;
+    }
+    if (kind(value, "type")) {
+      if (value.name === "Decimal" && name === "zero") return 0;
+      if (value.name === "Color" && Object.hasOwn(colors, name)) {
+        const result = view("Color");
+        result.settings.set("background", colors[name]);
+        return result;
+      }
+      const property = this.declarations.get(value.name)?.properties.find((item) => item.name === name && item.isStatic);
+      if (property?.value) {
+        const id = value.name + "." + name;
+        if (!this.staticValues.has(id)) this.staticValues.set(id, this.evaluate(property.value, this.global, "static/" + id));
+        return this.staticValues.get(id)!;
+      }
+    }
+    if (kind(value, "instance")) {
+      if (value.name === "NumberFormatter" && name === "string") return (args) => currency.format(number(args[0]?.value ?? 0));
+      if (value.scope.values.has(name)) return this.read(value.scope, name);
+    }
+    if (typeof value === "number") {
+      const extension = this.extensions.get("Decimal")?.properties.find((property) => property.name === name);
+      if (extension?.body) {
+        const local = scope(environment);
+        local.values.set("self", value);
+        return this.run(extension.body, local, key + "/" + name);
+      }
+    }
+    if (Array.isArray(value)) return this.arrayMember(value, name);
+    throw new Error(`Unsupported Swift property '${name}'`);
+  }
+
+  private arrayMember(array: Value[], name: string): Value {
+    if (name === "isEmpty") return array.length === 0;
+    if (name === "append") return (args) => {
+      if (array.length >= 256) throw new Error("The Swift array exceeds its preview limit");
+      array.push(args[0]?.value ?? null);
+      return null;
+    };
+    if (name === "first" || name === "firstIndex") return (args, key) => {
+      const index = array.findIndex((value) => Boolean(call(args[0]?.value ?? null, [{ value }], key)));
+      return index === -1 ? null : name === "first" ? array[index] : index;
+    };
+    if (name === "reduce") return (args, key) => array.reduce<Value>((sum, value) =>
+      call(args[1]?.value ?? null, [{ value: sum }, { value }], key), args[0]?.value ?? null);
+    throw new Error(`Unsupported Swift array property '${name}'`);
+  }
+
+  private component(name: string, args: EvaluatedArgument[], key: string): Value {
+    const { positional, named } = evaluateArgs(args);
+    if (name === "ForEach") {
+      const array = positional[0];
+      if (!Array.isArray(array) || array.length > 256) throw new Error("ForEach needs a bounded Swift array");
+      return array.flatMap((value, index) => views(call(positional[1] ?? null, [{ value }], `${key}/item${index}`)));
+    }
+    const result = view(name === "NavigationStack" ? "Root" : name);
+    for (const field of ["spacing", "alignment", "placement"]) {
+      if (named.has(field)) result.settings.set(field, setting(named.get(field)!));
+    }
+    if (name === "Text") result.text = label(positional[0] ?? "");
+    else if (name === "Image") {
+      if (named.has("systemName")) result.symbol = label(named.get("systemName")!);
+      else result.asset = label(positional[0] ?? "");
+    } else if (name === "Button") {
+      const action = named.has("label") ? positional[0] : positional[1];
+      result.action = () => { call(action ?? null, [], key + "/action"); };
+      result.children = named.has("label") ? views(call(named.get("label")!, [], key + "/label")) : [
+        { ...view("Text"), text: label(positional[0] ?? "") },
+      ];
+    } else if (typeof positional[0] === "function") result.children = views(call(positional[0], [], key + "/children"));
+    return result;
+  }
+
+  private modifier(node: WebView, name: string, args: EvaluatedArgument[], key: string): Value {
+    const { positional, named } = evaluateArgs(args);
+    const first = positional[0] ?? null;
+    const field = (value: Value) => node.settings.set(name, setting(value));
+    if (name === "sheet" || name === "navigationDestination" || name === "alert") {
+      const binding = named.get("item") ?? named.get("isPresented") ?? null;
+      const dismiss = close(binding);
+      if (!kind(binding, "binding") || !binding.get()) return node;
+      const content = positional.find((value) => typeof value === "function") ?? null;
+      const args = named.has("item") ? [{ value: binding.get() }] : [];
+      const child = views(call(content, args, key + "/presentation", dismiss));
+      const result = view(name, [node, ...child]);
+      result.dismiss = dismiss;
+      if (name === "alert") {
+        result.text = label(first);
+        result.message = named.has("message") ? views(call(named.get("message")!, [], key + "/message")) : [];
+      }
+      return result;
+    }
+    switch (name) {
+      case "padding":
+        node.settings.set(`padding:${kind(first, "enum") ? first.name : "all"}`,
+          number(kind(first, "enum") ? positional[1] ?? 16 : first ?? 16));
+        break;
+      case "frame":
+        for (const [key, value] of named) node.settings.set(key, setting(value));
+        break;
+      case "font":
+        if (Array.isArray(first)) {
+          node.settings.set("fontSize", number(first[0] ?? 16));
+          if (first.length > 1) node.settings.set("fontWeight", setting(first[1]));
+        } else field(first);
+        break;
+      case "foregroundStyle":
+      case "background":
+      case "fill":
+      case "tint":
+        node.settings.set(name === "fill" ? "background" : name, color(first));
+        break;
+      case "clipShape": node.settings.set("cornerRadius", number(first)); break;
+      case "resizable": node.settings.set("objectFit", "fill"); break;
+      case "scaledToFill": node.settings.set("objectFit", "cover"); break;
+      case "scaledToFit": node.settings.set("objectFit", "contain"); break;
+      case "toolbar":
+        if (typeof first === "function") node.children.unshift(...views(call(first, [], key + "/toolbar")));
+        break;
+      case "presentationDetents":
+        if (Array.isArray(first) && Array.isArray(first[0])) node.settings.set("minHeight", number(first[0][0] ?? 0));
+        break;
+      case "presentationCornerRadius": node.settings.set("cornerRadius", number(first)); break;
+      case "fontWeight":
+      case "disabled":
+      case "accessibilityLabel":
+      case "lineLimit":
+      case "presentationDragIndicator": field(first); break;
+      case "buttonStyle":
+      case "ignoresSafeArea":
+      case "minimumScaleFactor":
+      case "contentShape":
+      case "monospacedDigit":
+      case "navigationBarBackButtonHidden": break;
+      default: throw new Error(`Unsupported SwiftUI modifier '.${name}'`);
+    }
+    return node;
+  }
+}

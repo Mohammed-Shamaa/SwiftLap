@@ -17,7 +17,7 @@ SwiftLab is a browser IDE with a preview for a supported subset of SwiftUI. The 
 - Use the project selector to reopen saved projects. Guest projects stay in IndexedDB and signed-in projects are saved to PostgreSQL. The project ZIP exports your current source and imported assets for backup or opening in Xcode.
 - Choose a Swift file and select **Use for Preview** to change the entry point. **Run** sends the project's Swift text to the preview API and resolves supported parameterless SwiftUI views across up to 256 files and 512 KiB. Diagnostics point at the relevant source file.
 
-The web preview supports the components listed below. Native iOS builds and the iOS Simulator run with Xcode on macOS. Public execution of uploaded apps requires a separate, isolated macOS runtime. [Apple Xcode requirements](https://developer.apple.com/xcode/system-requirements/)
+The web preview supports the components listed below. Native iOS builds and the iOS Simulator run with Xcode on macOS. [Apple Xcode requirements](https://developer.apple.com/xcode/system-requirements/)
 
 ## Run on Windows
 
@@ -84,6 +84,10 @@ Copy the PostgreSQL connection string from **Connect** in the Neon console into 
 
 Spacing, padding and corner radius use integer values from 0 to 400. Fonts support `.body`, `.title`, `.headline`, `.caption`, and `.largeTitle`. Colors support `.blue`, `.indigo`, `.orange`, `.red`, `.green`, `.gray`, `.white`, and `.black`. Styles are flattened onto the rendered view, so modifier order can differ from SwiftUI. The structured preview does not execute Swift, and unsupported expressions return diagnostics.
 
+An entry view that declares `@StateObject` uses the browser interpreter. This path reads the selected project sources and interprets a bounded subset of Swift declarations, expressions, SwiftUI views and actions. It supports named raster images in `.xcassets`, observed objects, state bindings, button labels, `ForEach`, sheets, navigation destinations, and alerts used by the Campus Café flow. Pressing **Run** starts a fresh session. Images stay in the browser, and app code has no access to browser, filesystem, or network APIs through the interpreter.
+
+The interactive path allows up to 32 Swift files and 128,000 source characters. Unsupported types, methods, expressions and modifiers are surfaced in the preview. Cart changes are session state, and button actions follow the supplied project's source, including empty confirmation handlers.
+
 ## Architecture and checks
 
 The Next.js Studio sends text to a same-origin proxy. ASP.NET Core passes that source to a separate SwiftSyntax executable over standard input. The worker returns a versioned JSON tree or source diagnostics. The web app validates the response and renders it through allowlisted React components. The phone frame is a browser preview.
@@ -103,3 +107,5 @@ swift test --package-path backend/workers/swift-parser
 Use Swift 6.2 on Linux or macOS for the last command. GitHub Actions also builds the exported starter with the iOS simulator SDK on macOS. Account and project synchronization APIs, full SwiftUI coverage, and isolated hosted execution are future milestones.
 
 With Compose running, run `npx playwright install chromium` and `npm run test:e2e` from `frontend` to check the full editor-to-preview flow in Chromium.
+
+Set `SWIFTLAB_CAFE_DIR` to the extracted original Campus Café project folder to include the browser test for its images, quantity changes, cart, invoice, and confirmation. The test imports that folder without editing it.

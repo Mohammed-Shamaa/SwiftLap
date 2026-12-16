@@ -9,6 +9,8 @@ import { MAX_PROJECT_PREVIEW_BYTES, MAX_PROJECT_PREVIEW_FILES, parseResponse, ty
 import { exportProject, fileLanguage, filename, fileTree, validPath, type Project, type ProjectSummary } from "@/lib/projects";
 import { ProjectFileTree } from "./file-tree";
 import { PhoneContent } from "./phone";
+import { InteractivePhone } from "./interactive-phone";
+import type { SwiftWebRuntime, WebView } from "@/lib/swift-web-runtime";
 import type { DraftEdit, Saved } from "./projects";
 
 loader.config({ paths: { vs: `/monaco/${dependencies["monaco-editor"]}/vs` } });
@@ -70,6 +72,7 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
   const [formInput, setFormInput] = useState("");
   const [formError, setFormError] = useState("");
   const [result, setResult] = useState<Preview>();
+  const [interactive, setInteractive] = useState<{ runtime: SwiftWebRuntime; initial: WebView }>();
   const [issues, setIssues] = useState<Diagnostic[]>([]);
   const [checkedSources, setCheckedSources] = useState(() => new Map<string, string>());
   const [issuePath, setIssuePath] = useState<string>();
@@ -110,6 +113,31 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
     try {
       await commitEdits();
       if (controller.signal.aborted) return;
+      const source = files.find(({ path }) => path === workspace.entry)?.source ?? "";
+      const entryType = /\bstruct\s+(\w+)\s*:\s*(?:SwiftUI\.)?View\b/.exec(source)?.[1];
+      if (entryType && /^\s*@StateObject\s+(?:(?:private|fileprivate|internal|public)\s+)?var\b/m.test(source)) {
+        try {
+          const { SwiftWebRuntime } = await import("@/lib/swift-web-runtime");
+          if (controller.signal.aborted) return;
+          const runtime = new SwiftWebRuntime(files.map((file) => file.source), entryType);
+          const initial = runtime.render();
+          setInteractive({ runtime, initial });
+          setResult(undefined);
+          setRevision((value) => value + 1);
+          setState("success");
+          return;
+        } catch (error) {
+          if (controller.signal.aborted) return;
+          const message = error instanceof Error ? error.message : "This SwiftUI project could not be interpreted.";
+          setInteractive(undefined);
+          setResult(undefined);
+          setIssues([{ message, line: 1, column: 1 }]);
+          setState("error");
+          setPanelOpen(true);
+          return;
+        }
+      }
+      setInteractive(undefined);
       const payload = JSON.stringify({ entry: workspace.entry, files });
       if (files.length > MAX_PROJECT_PREVIEW_FILES || new TextEncoder().encode(payload).byteLength > MAX_PROJECT_PREVIEW_BYTES) {
         setIssues([{ message: "Preview supports up to 256 Swift files and 512 KiB of source. You can still edit and export this project.", line: 1, column: 1 }]);
@@ -243,6 +271,7 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
     setIssues([]);
     setIssuePath(undefined);
     setResult(undefined);
+    setInteractive(undefined);
   }
 
   function openFile(path: string) {
@@ -441,8 +470,9 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
             <div className={compact ? "phone compact" : "phone"}>
               <div className="phone-screen">
                 <div className="device-bar" aria-hidden="true"><span>9:41</span><i /><span><Signal size={13} /><Wifi size={13} /><BatteryFull size={17} /></span></div>
-                <div className="phone-content">
-                  {result ? <PhoneContent key={revision} preview={result} /> :
+                <div className={interactive ? "phone-content phone-content-live" : "phone-content"}>
+                  {interactive ? <InteractivePhone key={revision} {...interactive} files={project.files} /> :
+                    result ? <PhoneContent key={revision} preview={result} /> :
                     <div className="empty-preview"><Smartphone size={24} /><span>{state === "running" ? "Building preview…" : state === "error" ? "See Problems for details" : "Run to see your view"}</span></div>}
                 </div>
                 <div className="home-indicator" aria-hidden="true" />

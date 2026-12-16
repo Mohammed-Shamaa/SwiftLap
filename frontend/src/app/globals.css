@@ -111,7 +111,7 @@ button:disabled { cursor: wait; opacity: .7; }
 .device-bar span:last-child { display: flex; align-items: center; gap: 4px; }
 .phone-content { flex: 1; min-width: 0; min-height: 0; display: grid; place-items: safe center; padding: 8px 18px; overflow: auto; overscroll-behavior: contain; text-align: center; overflow-wrap: anywhere; }
 .phone-screen:has(.phone-content-live) { isolation: isolate; }
-.phone-content.phone-content-live { display: flex; position: relative; overflow: hidden; text-align: initial; }
+.phone-content.phone-content-live { display: flex; flex-direction: column; align-items: stretch; position: relative; overflow: hidden; text-align: initial; }
 .live-app, .live-presentation, .live-underlay, .live-navigation, .live-navigation-page, .live-root {
   flex: 1; display: flex; flex-direction: column; position: relative; min-height: 0; min-width: 0;
 }

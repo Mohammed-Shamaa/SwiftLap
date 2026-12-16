@@ -19,3 +19,17 @@ statements. This first version accepts Swift source files only and has no
 network access in the job, so packages requiring downloads or resources are
 outside its scope. It runs one job per worker with CPU, memory, output and
 time limits. SwiftUI projects continue using the browser preview.
+
+## Swift Package Manager on Vercel Hobby
+
+Import the folder containing the root Package.swift. SwiftLab runs its default
+executable with the official Linux Swift toolchain. Include package resources,
+Package.resolved if applicable, and any dependencies stored inside the folder.
+For an external library checked into Vendor/Example, use
+`.package(path: "Vendor/Example")` in the root manifest and reference its product
+from the executable target.
+
+The worker runs without network access. URL-based dependencies need to be
+included locally and referenced by path. The request limit is 128 files and
+512 KiB of encoded input. The sandbox has a short execution limit, so projects
+that take longer to compile can time out. These limits also apply on Hobby.

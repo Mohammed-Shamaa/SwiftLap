@@ -23,7 +23,7 @@ export function filename(path: string) {
 function firstSwiftFile(files: ProjectFile[]) {
   const sources = files.filter((file) => file.path.endsWith(".swift") &&
     filename(file.path) !== "Package.swift" && !filename(file.path).endsWith("App.swift"));
-  return (sources.find((file) => filename(file.path) === "ContentView.swift") ?? sources[0])?.path ?? null;
+  return (sources.find((file) => filename(file.path) === "ContentView.swift") ?? sources.find((file) => filename(file.path) === "main.swift") ?? sources[0])?.path ?? null;
 }
 
 export function newProject(name: string, source = initialSource): Project {

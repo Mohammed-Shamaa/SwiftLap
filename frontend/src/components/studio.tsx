@@ -1,5 +1,6 @@
 "use client";
 
+import { strFromU8 } from "fflate";
 import Editor, { loader, type OnMount } from "@monaco-editor/react";
 import { BatteryFull, Braces, ChevronDown, CircleAlert, CodeXml, Download, FilePlus2, FolderOpen, List, Play, Plus, Radio, Signal, Smartphone, Wifi, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
@@ -123,14 +124,25 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
         /:\s*(?:SwiftUI\.)?View\b|\b(?:@StateObject|@ObservedObject|@EnvironmentObject)\b/.test(fileSource));
       if (!usesSwiftUI) {
         try {
+          let payload = JSON.stringify({ files });
+          if (files.some(({ path }) => path === "Package.swift")) {
+            const total = workspace.files.reduce((size, file) => size + (typeof file.content === "string"
+              ? file.content.length : Math.ceil(file.content.size / 3) * 4), 0);
+            if (workspace.files.length > 128 || total > 512 * 1024) throw new Error("Swift packages support up to 128 files and 512 KiB per run.");
+            const packageFiles = await Promise.all(workspace.files.map(async ({ path, content }) =>
+              typeof content === "string" ? { path, source: content }
+                : { path, source: btoa(strFromU8(new Uint8Array(await content.arrayBuffer()), true)), encoding: "base64" }));
+            payload = JSON.stringify({ files: packageFiles });
+          }
           const response = await fetch("/api/swift-run", {
             method: "POST", headers: { "content-type": "application/json" },
-            body: JSON.stringify({ files }), signal: controller.signal,
+            body: payload, signal: controller.signal,
           });
           const execution = await response.json();
           if (!response.ok) throw new Error(execution.message ?? "Linux Swift runner is unavailable.");
           let lines: string[];
           if (execution.configured === false) {
+            if (files.some(({ path }) => path === "Package.swift")) throw new Error("Swift packages require the official Linux compiler.");
             const { SwiftWebRuntime } = await import("@/lib/swift-web-runtime");
             lines = new SwiftWebRuntime([], "Console").runConsole(files.map((file) => file.source), workspace.entry);
           } else {
@@ -162,7 +174,7 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
       }
       setConsoleMode(false);
       const entryType = /\bstruct\s+(\w+)\s*:\s*(?:SwiftUI\.)?View\b/.exec(source)?.[1];
-      if (entryType && /^\s*@StateObject\s+(?:(?:private|fileprivate|internal|public)\s+)?var\b/m.test(source)) {
+      if (entryType && files.some(({ source }) => /@StateObject\b|@ObservedObject\b|\b(?:LazyVStack|LazyHStack|List|Section|Group)\s*[{(]/.test(source))) {
         try {
           const { SwiftWebRuntime } = await import("@/lib/swift-web-runtime");
           if (controller.signal.aborted) return;
@@ -179,9 +191,7 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
           setInteractive(undefined);
           setResult(undefined);
           setIssues([{ message, line: 1, column: 1 }]);
-          setState("error");
-          setPanelOpen(true);
-          return;
+          // Give the server translator a chance to handle views outside the interactive subset.
         }
       }
       setInteractive(undefined);

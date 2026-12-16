@@ -24,7 +24,8 @@ export type WebView = {
   message?: WebView[];
 };
 
-const primitives = new Set(["Text", "Button", "Image", "VStack", "HStack", "ZStack", "ScrollView", "Spacer", "Divider", "Rectangle", "Color", "ToolbarItem"]);
+const stackAliases: Record<string, string> = { LazyVStack: "VStack", LazyHStack: "HStack", List: "ScrollView", Group: "VStack", Section: "VStack" };
+const primitives = new Set([...Object.keys(stackAliases), "Text", "Button", "Image", "VStack", "HStack", "ZStack", "ScrollView", "Spacer", "Divider", "Rectangle", "Color", "ToolbarItem"]);
 const types = new Set(["Decimal", "Color", "NumberFormatter", "NSDecimalNumber", "Locale", "RoundedRectangle"]);
 const colors: Record<string, string> = {
   white: "#fff", black: "#161421", clear: "transparent", primary: "#242135", gray: "#686779",
@@ -116,7 +117,7 @@ export class SwiftWebRuntime {
   private budget = 35_000;
 
   constructor(sources: string[], private readonly entry: string) {
-    if (sources.length > 32 || sources.reduce((total, source) => total + source.length, 0) > 128_000) {
+    if (sources.length > 128 || sources.reduce((total, source) => total + source.length, 0) > 512_000) {
       throw new Error("This interactive Swift preview exceeds its source limit");
     }
     for (const declaration of parseSwiftDeclarations(sources)) {
@@ -466,7 +467,7 @@ export class SwiftWebRuntime {
       if (!Array.isArray(array) || array.length > 256) throw new Error("ForEach needs a bounded Swift array");
       return array.flatMap((value, index) => views(call(positional[1] ?? null, [{ value }], `${key}/item${index}`)));
     }
-    const result = view(name === "NavigationStack" ? "Root" : name);
+    const result = view(name === "NavigationStack" ? "Root" : stackAliases[name] ?? name);
     for (const field of ["spacing", "alignment", "placement"]) {
       if (named.has(field)) result.settings.set(field, setting(named.get(field)!));
     }
@@ -481,6 +482,9 @@ export class SwiftWebRuntime {
         { ...view("Text"), text: label(positional[0] ?? "") },
       ];
     } else if (typeof positional[0] === "function") result.children = views(call(positional[0], [], key + "/children"));
+    if (name === "Section" && typeof positional[0] === "string" && typeof positional[1] === "function") {
+      result.children = [{ ...view("Text"), text: positional[0] }, ...views(call(positional[1], [], key + "/children"))];
+    }
     return result;
   }
 

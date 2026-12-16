@@ -2,10 +2,12 @@ import { Sandbox } from "@vercel/sandbox";
 
 const root = "/tmp/swiftlab-project";
 
-function validFile(file: unknown): file is { path: string; source: string } {
+function validFile(file: unknown): file is { path: string; source: string; encoding?: "base64" } {
   if (!file || typeof file !== "object" || !("path" in file) || !("source" in file)) return false;
+  const encoding = "encoding" in file ? file.encoding : undefined;
   return typeof file.source === "string" && typeof file.path === "string" &&
-    file.path.endsWith(".swift") && file.path.length <= 240 &&
+    (encoding === undefined || (encoding === "base64" && /^[A-Za-z0-9+/]*={0,2}$/.test(file.source))) &&
+    file.path.length <= 240 &&
     file.path.split("/").every((part) => /^[A-Za-z0-9_][A-Za-z0-9_. -]*$/.test(part));
 }
 
@@ -20,6 +22,10 @@ export async function runSwiftSandbox(snapshotId: string, body: Buffer): Promise
       new Set(files.map(({ path }) => path)).size !== files.length) {
     return Response.json({ message: "Invalid Swift project files." }, { status: 400 });
   }
+  const pack = files.some(({ path }) => path === "Package.swift");
+  if (!pack && files.some(({ path, encoding }) => encoding || !path.endsWith(".swift"))) {
+    return Response.json({ message: "Project resources require a root Package.swift." }, { status: 400 });
+  }
   const sandbox = await Sandbox.create({
     source: { type: "snapshot", snapshotId },
     persistent: false,
@@ -32,8 +38,9 @@ export async function runSwiftSandbox(snapshotId: string, body: Buffer): Promise
     const folders = [...new Set(paths.map((path) => path.slice(0, path.lastIndexOf("/"))))];
     const setup = await sandbox.runCommand("mkdir", ["-p", ...folders]);
     if (setup.exitCode) throw new Error("Could not prepare Swift project.");
-    await sandbox.writeFiles(files.map(({ source }, index) => ({ path: paths[index], content: Buffer.from(source) })));
-    const pack = files.some(({ path }) => path === "Package.swift");
+    await sandbox.writeFiles(files.map(({ source, encoding }, index) => ({
+      path: paths[index], content: Buffer.from(source, encoding ?? "utf8"),
+    })));
     const flags = files.some(({ source }) => /^\s*@main\b/m.test(source)) ? ["-parse-as-library"] : [];
     // The shell program is fixed. Source filenames are positional arguments.
     const invocation = pack

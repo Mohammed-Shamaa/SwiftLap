@@ -129,6 +129,10 @@ button:disabled { cursor: wait; opacity: .7; }
 .live-button { display: inline-flex; justify-content: center; align-items: center; min-width: 0; color: inherit; text-align: inherit; }
 .live-button > .live-stack, .live-button > .live-text { width: 100%; }
 .live-button:disabled { cursor: default; opacity: .65; }
+.live-toggle { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.live-toggle input { accent-color: #6552bb; }
+.live-field, .swift-product { min-width: 0; border: 1px solid currentColor; border-radius: 6px; padding: 6px 8px; }
+.swift-product { width: min(148px, 22vw); color: var(--muted); font-size: 12px; }
 .live-toolbar { display: flex; padding: 6px 16px; }
 .live-backdrop { position: absolute; inset: 0; display: grid; place-items: center; background: #13152163; }
 .live-sheet-backdrop { align-items: end; }

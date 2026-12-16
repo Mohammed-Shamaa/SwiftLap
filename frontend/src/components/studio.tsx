@@ -88,6 +88,7 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
   const [bottomTab, setBottomTab] = useState<"problems" | "console">("problems");
   const [consoleLines, setConsoleLines] = useState<string[]>([]);
   const [consoleMode, setConsoleMode] = useState(false);
+  const swiftProduct = useRef("");
   const instance = useRef<editor.IStandaloneCodeEditor>(null);
   const monaco = useRef<Parameters<OnMount>[1]>(null);
   const request = useRef<AbortController>(null);
@@ -132,7 +133,7 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
             const packageFiles = await Promise.all(workspace.files.map(async ({ path, content }) =>
               typeof content === "string" ? { path, source: content }
                 : { path, source: btoa(strFromU8(new Uint8Array(await content.arrayBuffer()), true)), encoding: "base64" }));
-            payload = JSON.stringify({ files: packageFiles });
+            payload = JSON.stringify({ files: packageFiles, product: swiftProduct.current.trim() || undefined });
           }
           const response = await fetch("/api/swift-run", {
             method: "POST", headers: { "content-type": "application/json" },
@@ -174,7 +175,7 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
       }
       setConsoleMode(false);
       const entryType = /\bstruct\s+(\w+)\s*:\s*(?:SwiftUI\.)?View\b/.exec(source)?.[1];
-      if (entryType && files.some(({ source }) => /@StateObject\b|@ObservedObject\b|\b(?:LazyVStack|LazyHStack|List|Section|Group)\s*[{(]/.test(source))) {
+      if (entryType && files.some(({ source }) => /@StateObject\b|@ObservedObject\b|\b(?:LazyVStack|LazyHStack|List|Section|Group|Form|Toggle|TextField|SecureField)\s*[{(]/.test(source))) {
         try {
           const { SwiftWebRuntime } = await import("@/lib/swift-web-runtime");
           if (controller.signal.aborted) return;
@@ -418,6 +419,10 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
         <div className="top-actions">
           <button type="button" className="projects-home" onClick={onProjects}><List size={15} /> Projects</button>
           {accountControls}
+          {project.files.some(({ path }) => path === "Package.swift") &&
+            <input className="swift-product" aria-label="SwiftPM executable product" placeholder="Default executable"
+              title="SwiftPM executable product. Leave blank to use the default." maxLength={80}
+              onChange={(event) => { swiftProduct.current = event.currentTarget.value; }} />}
           <span className="saved" title={saved === "Saved locally" ? "Stored in this browser on this device." : undefined}><Radio size={13} />{saved}</span>
           <button className="run" type="button"
             onClick={() => void run(project)}

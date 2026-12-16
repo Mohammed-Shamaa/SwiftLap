@@ -20,12 +20,13 @@ export type WebView = {
   children: WebView[];
   settings: Map<string, StyleValue>;
   action?: () => void;
+  input?: { value: string | boolean; update: (value: string | boolean) => void };
   dismiss?: () => void;
   message?: WebView[];
 };
 
-const stackAliases: Record<string, string> = { LazyVStack: "VStack", LazyHStack: "HStack", List: "ScrollView", Group: "VStack", Section: "VStack" };
-const primitives = new Set([...Object.keys(stackAliases), "Text", "Button", "Image", "VStack", "HStack", "ZStack", "ScrollView", "Spacer", "Divider", "Rectangle", "Color", "ToolbarItem"]);
+const stackAliases: Record<string, string> = { LazyVStack: "VStack", LazyHStack: "HStack", List: "ScrollView", Form: "ScrollView", Group: "VStack", Section: "VStack" };
+const primitives = new Set([...Object.keys(stackAliases), "Text", "TextField", "SecureField", "Toggle", "Button", "Image", "VStack", "HStack", "ZStack", "ScrollView", "Spacer", "Divider", "Rectangle", "Color", "ToolbarItem"]);
 const types = new Set(["Decimal", "Color", "NumberFormatter", "NSDecimalNumber", "Locale", "RoundedRectangle"]);
 const colors: Record<string, string> = {
   white: "#fff", black: "#161421", clear: "transparent", primary: "#242135", gray: "#686779",
@@ -472,6 +473,16 @@ export class SwiftWebRuntime {
       if (named.has(field)) result.settings.set(field, setting(named.get(field)!));
     }
     if (name === "Text") result.text = label(positional[0] ?? "");
+    else if (name === "Toggle" || name === "TextField" || name === "SecureField") {
+      const binding = named.get(name === "Toggle" ? "isOn" : "text") ?? null;
+      if (!kind(binding, "binding")) throw new Error(name + " requires a binding.");
+      const value = binding.get();
+      if (name === "Toggle" ? typeof value !== "boolean" : typeof value !== "string") {
+        throw new Error(name + " has an incompatible binding.");
+      }
+      result.text = label(positional[0] ?? "");
+      result.input = { value: value as string | boolean, update: (update) => binding.set(update) };
+    }
     else if (name === "Image") {
       if (named.has("systemName")) result.symbol = label(named.get("systemName")!);
       else result.asset = label(positional[0] ?? "");

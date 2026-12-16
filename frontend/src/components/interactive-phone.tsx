@@ -82,6 +82,16 @@ function RenderInteractive({ node, assets, perform, afterButton }: {
   const children = node.children.map((item, index) => child(item, index));
   switch (node.name) {
     case "Text": return <span className="live-text" style={style}>{node.text}</span>;
+    case "Toggle": return <label className="live-toggle" style={style}>
+      <span>{node.text}</span>
+      <input type="checkbox" checked={node.input?.value === true} disabled={node.settings.get("disabled") === true}
+        onChange={(event) => { const value = event.currentTarget.checked; perform(() => node.input?.update(value)); }} />
+    </label>;
+    case "TextField":
+    case "SecureField": return <input className="live-field" style={style} type={node.name === "SecureField" ? "password" : "text"}
+      aria-label={node.text} placeholder={node.text} disabled={node.settings.get("disabled") === true}
+      value={String(node.input?.value ?? "")}
+      onChange={(event) => { const value = event.currentTarget.value; perform(() => node.input?.update(value)); }} />;
     case "Image": {
       if (node.asset) return <PreviewImage data={assets.get(node.asset)} name={node.asset} style={style} />;
       const Icon = valueFor(symbols, node.symbol)?.icon;

@@ -16,11 +16,17 @@ test("renders and interacts with a 97-file SwiftUI project", async ({ page }, in
     import SwiftUI
     struct ContentView: View {
       @State private var selected = 0
+      @State private var name = ""
+      @State private var enabled = false
       var body: some View {
         List {
           Section("Project dashboard") {
             Text("Selected: \\(selected)")
             Button("Select item") { selected += 1 }
+            TextField("Project title", text: $name)
+            Text("Title: \\(name)")
+            Toggle("Show details", isOn: $enabled)
+            if enabled { Text("Details enabled") }
             LazyVStack {
               ${rows.map((i) => `Row${i}()`).join("\n")}
             }
@@ -39,4 +45,8 @@ test("renders and interacts with a 97-file SwiftUI project", async ({ page }, in
   await select.click();
   await select.click();
   await expect(phone.getByText("Selected: 2")).toBeVisible();
+  await phone.getByRole("textbox", { name: "Project title" }).fill("Kitchen inventory");
+  await expect(phone.getByText("Title: Kitchen inventory")).toBeVisible();
+  await phone.getByRole("checkbox", { name: "Show details" }).check();
+  await expect(phone.getByText("Details enabled")).toBeVisible();
 });

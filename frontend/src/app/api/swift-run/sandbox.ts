@@ -13,8 +13,9 @@ function validFile(file: unknown): file is { path: string; source: string; encod
 
 export async function runSwiftSandbox(snapshotId: string, body: Buffer): Promise<Response> {
   let files: unknown;
+  let product: unknown;
   try {
-    files = JSON.parse(body.toString()).files;
+    ({ files, product } = JSON.parse(body.toString()));
   } catch {
     return Response.json({ message: "Invalid project." }, { status: 400 });
   }
@@ -23,6 +24,10 @@ export async function runSwiftSandbox(snapshotId: string, body: Buffer): Promise
     return Response.json({ message: "Invalid Swift project files." }, { status: 400 });
   }
   const pack = files.some(({ path }) => path === "Package.swift");
+  if (product !== undefined && (!pack || typeof product !== "string" ||
+      !/^[A-Za-z0-9_][A-Za-z0-9_. -]{0,79}$/.test(product))) {
+    return Response.json({ message: "Enter a valid SwiftPM executable product name." }, { status: 400 });
+  }
   const githubDependencies = pack && files.some(({ path, source, encoding }) =>
     !encoding && /(?:^|\/)Package(?:@swift-[\d.]+)?\.swift$/.test(path) && /https:\/\/github\.com\//i.test(source));
   if (!pack && files.some(({ path, encoding }) => encoding || !path.endsWith(".swift"))) {
@@ -66,12 +71,13 @@ export async function runSwiftSandbox(snapshotId: string, body: Buffer): Promise
     const flags = files.some(({ source }) => /^\s*@main\b/m.test(source)) ? ["-parse-as-library"] : [];
     // The shell program is fixed. Source filenames are positional arguments.
     const invocation = pack
-      ? 'PATH=/opt/swiftlab/usr/bin:$PATH swift run -j 1' + (githubDependencies ? ' --force-resolved-versions' : '')
+      ? 'PATH=/opt/swiftlab/usr/bin:$PATH swift run -j 1' + (githubDependencies ? ' --force-resolved-versions' : '') + ' "$@"'
       : '"/opt/swiftlab/usr/bin/swiftc" -module-name SwiftLabProgram "$@" -o /tmp/swiftlab-program && /tmp/swiftlab-program';
     const result = await sandbox.runCommand({
       cmd: "bash",
       cwd: root,
-      args: ["-c", `( ${invocation} ) 2>&1 | head -c 64000; exit "\${PIPESTATUS[0]}"`, "swiftlab", ...flags, ...paths],
+      args: ["-c", `( ${invocation} ) 2>&1 | head -c 64000; exit "\${PIPESTATUS[0]}"`, "swiftlab",
+        ...(pack ? (typeof product === "string" ? [product] : []) : [...flags, ...paths])],
     });
     return Response.json({ output: await result.stdout(), exitCode: result.exitCode, engine: "Swift 6.2 · Linux" });
   } finally {

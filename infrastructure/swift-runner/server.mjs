@@ -31,7 +31,8 @@ function docker(args, timeout = 25000) {
 
 function validFile(file) {
   return file && typeof file.source === "string" && typeof file.path === "string" &&
-    file.path.endsWith(".swift") && file.path.length <= 240 &&
+    (file.encoding === undefined || (file.encoding === "base64" && /^[A-Za-z0-9+/]*={0,2}$/.test(file.source))) &&
+    file.path.length <= 240 &&
     file.path.split("/").every((part) => /^[a-zA-Z0-9_][a-zA-Z0-9_. -]*$/.test(part));
 }
 
@@ -55,10 +56,18 @@ createServer(async (req, res) => {
       if (size > 512 * 1024) { send(413, { message: "Project exceeds the compiler request limit." }); return; }
       chunks.push(chunk);
     }
-    const { files } = JSON.parse(Buffer.concat(chunks).toString());
+    const { files, product } = JSON.parse(Buffer.concat(chunks).toString());
     if (!Array.isArray(files) || !files.length || files.length > 128 || !files.every(validFile) ||
         new Set(files.map((file) => file.path)).size !== files.length) {
       return send(400, { message: "Invalid Swift project files." });
+    }
+    const pack = files.some((file) => file.path === "Package.swift");
+    if (!pack && files.some(({ path, encoding }) => encoding || !path.endsWith(".swift"))) {
+      return send(400, { message: "Project resources require a root Package.swift." });
+    }
+    if (product !== undefined && (!pack || typeof product !== "string" ||
+        !/^[A-Za-z0-9_][A-Za-z0-9_. -]{0,79}$/.test(product))) {
+      return send(400, { message: "Enter a valid SwiftPM executable product name." });
     }
     dir = await mkdtemp(join(tmpdir(), "swiftlab-"));
     // Readable project mount for the container's unprivileged user.
@@ -66,13 +75,12 @@ createServer(async (req, res) => {
     for (const file of files) {
       const target = join(dir, file.path);
       await mkdir(dirname(target), { recursive: true, mode: 0o755 });
-      await writeFile(target, file.source, { mode: 0o644, flag: "wx" });
+      await writeFile(target, Buffer.from(file.source, file.encoding ?? "utf8"), { mode: 0o644, flag: "wx" });
     }
-    const pack = files.some((file) => file.path === "Package.swift");
     const sources = files.map((file) => "/src/" + file.path);
     const compilerFlags = files.some((file) => /^\s*@main\b/m.test(file.source)) ? ["-parse-as-library"] : [];
     const args = pack
-      ? ["sh", "-c", "cp -R /src/. /tmp/project && cd /tmp/project && swift run -j 2"]
+      ? ["sh", "-c", 'cp -R /src/. /tmp/project && cd /tmp/project && swift run -j 2 "$@"', "swiftlab", ...(product ? [product] : [])]
       : ["sh", "-c", 'swiftc -module-name SwiftLabProgram "$@" -o /tmp/program && /tmp/program', "swiftlab", ...compilerFlags, ...sources];
     const result = await docker([
       "run", "--pull=never", "--rm", "--name", name, "--network=none", "--read-only",

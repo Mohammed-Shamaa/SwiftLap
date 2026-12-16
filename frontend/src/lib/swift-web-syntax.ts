@@ -16,22 +16,31 @@ export type Statement =
   | { kind: "bind"; name: string; value: Expression }
   | { kind: "return"; value?: Expression }
   | { kind: "if"; test: Expression; binding?: string; yes: Statement[]; no: Statement[] }
+  | { kind: "for"; name: string; iterable: Expression; body: Statement[] }
+  | { kind: "while"; test: Expression; body: Statement[] }
   | { kind: "guard"; test: Expression; failure: Statement[] };
 export type Property = {
   name: string; attributes: string[]; isStatic: boolean; value?: Expression; body?: Statement[];
 };
 export type Declaration = {
   name: string; kind: "struct" | "class" | "enum" | "extension";
-  properties: Property[]; methods: Map<string, { parameters: string[]; body: Statement[] }>;
+  properties: Property[]; methods: Map<string, SwiftFunction>; isMain: boolean;
+};
+type SwiftFunction = { parameters: string[]; body: Statement[] };
+export type SwiftProgram = {
+  declarations: Declaration[];
+  functions: Map<string, SwiftFunction>;
+  statements: Statement[];
 };
 
 const precedence = new Map([
   ["=", 1], ["+=", 1], ["-=", 1], ["?", 2], ["??", 3], ["==", 4], ["!=", 4],
-  [">", 5], ["<", 5], [">=", 5], ["<=", 5], ["+", 6], ["-", 6], ["*", 7], ["/", 7],
+  [">", 5], ["<", 5], [">=", 5], ["<=", 5], ["...", 6], ["..<", 6],
+  ["+", 7], ["-", 7], ["*", 8], ["/", 8], ["%", 8],
 ]);
 const modifiers = new Set(["private", "fileprivate", "public", "internal", "final", "static"]);
 const identifier = /^[A-Za-z_$][\w$]*$/;
-const tokenPattern = /\/\/[^\r\n]*|"(?:[^"\\]|\\.)*"|\\\.[A-Za-z_]\w*|\$?[A-Za-z_][\w$]*|\$\d+|\d+(?:\.\d+)?|\?\?|==|!=|>=|<=|\+=|-=|->|\r?\n|[^\S\r\n]+|[{}()\[\].,:?=!+\-*/<>@#]/gy;
+const tokenPattern = /\/\/[^\r\n]*|\/[\*][\s\S]*?\*\/|"(?:[^"\\]|\\.)*"|\\\.[A-Za-z_]\w*|\$?[A-Za-z_][\w$]*|\$\d+|\d+(?:\.\d+)?|\.\.\.|\.\.<|\?\?|==|!=|>=|<=|\+=|-=|->|\r?\n|[^\S\r\n]+|[{}()\[\].,:;?=!+\-*/%<>@#]/gy;
 
 function lex(source: string) {
   const scanner = new RegExp(tokenPattern);
@@ -43,7 +52,9 @@ function lex(source: string) {
     if (!match) throw new Error("Unsupported Swift token near " + source.slice(offset, offset + 18));
     const token = match[0];
     offset = scanner.lastIndex;
-    if (token.endsWith("\n")) tokens.push("\n");
+    if (token.startsWith("/*")) {
+      if (token.includes("\n")) tokens.push("\n");
+    } else if (token.endsWith("\n") || token === ";") tokens.push("\n");
     else if (token.trim() && !token.startsWith("//")) tokens.push(token);
   }
   return tokens;
@@ -108,20 +119,52 @@ class Parser {
     return { attributes: names, isStatic };
   }
 
-  declarations(): Declaration[] {
-    const result: Declaration[] = [];
+  private functionBody(): SwiftFunction {
+    this.need("(");
+    const parameters: string[] = [];
+    while (!this.eat(")")) {
+      const names = this.until([":"]);
+      this.need(":");
+      const parameter = names.at(-1);
+      if (!parameter || !identifier.test(parameter)) throw new Error("Unsupported function parameter");
+      parameters.push(parameter);
+      this.until([",", ")"]);
+      this.eat(",");
+    }
+    this.until(["{"]);
+    return { parameters, body: this.block() };
+  }
+
+  program(allowStatements: boolean): SwiftProgram {
+    const result: SwiftProgram = { declarations: [], functions: new Map(), statements: [] };
     this.lines();
     while (this.peek()) {
-      this.attributes();
+      const start = this.cursor;
+      const annotations = this.attributes();
       const kind = this.take();
       if (kind === "import") this.until(["\n"]);
+      else if (kind === "protocol") {
+        this.until(["{", "\n"]);
+        if (this.eat("\n")) continue;
+        this.need("{");
+        this.balanced("}");
+      }
+      else if (kind === "func") {
+        const name = this.name();
+        if (result.functions.has(name)) throw new Error(`Duplicate Swift function '${name}'`);
+        result.functions.set(name, this.functionBody());
+      }
       else if (kind === "#") {
         this.need("Preview");
         this.need("{");
         this.balanced("}");
       } else if (kind === "class" || kind === "struct" || kind === "enum" || kind === "extension") {
         const name = this.name();
-        this.until(["{"]);
+        this.until(["{", "\n"]);
+        if (this.peek() === "\n") {
+          this.lines();
+          if (this.peek() !== "{") continue;
+        }
         this.need("{");
         const properties: Property[] = [];
         const methods: Declaration["methods"] = new Map();
@@ -129,6 +172,14 @@ class Parser {
         while (!this.eat("}")) {
           const modifiers = this.attributes();
           const member = this.take();
+          if (member === "init") {
+            this.need("(");
+            this.balanced(")");
+            this.until(["{"]);
+            this.balanced("}");
+            this.lines();
+            continue;
+          }
           const memberName = this.name();
           if (member === "var" || member === "let") {
             if (this.eat(":")) this.until(["=", "{", "\n", "}"]);
@@ -136,23 +187,18 @@ class Parser {
             const body = this.peek() === "{" ? this.block() : undefined;
             properties.push({ name: memberName, ...modifiers, value, body });
           } else if (member === "func") {
-            this.need("(");
-            const parameters: string[] = [];
-            while (!this.eat(")")) {
-              const names = this.until([":"]);
-              this.need(":");
-              const parameter = names.at(-1);
-              if (!parameter || !identifier.test(parameter)) throw new Error("Unsupported function parameter");
-              parameters.push(parameter);
-              this.until([",", ")"]);
-              this.eat(",");
-            }
-            this.until(["{"]);
-            methods.set(memberName, { parameters, body: this.block() });
+            methods.set(memberName, this.functionBody());
+          } else if (member === "case") {
+            this.until(["\n", "}"]);
           } else throw new Error(`Unsupported Swift member '${member}'`);
           this.lines();
         }
-        result.push({ name, kind, properties, methods });
+        result.declarations.push({ name, kind, properties, methods, isMain: annotations.attributes.includes("main") });
+      } else if (kind === "typealias") {
+        this.until(["\n"]);
+      } else if (allowStatements && annotations.attributes.length === 0) {
+        this.cursor = start;
+        result.statements.push(this.statement());
       } else throw new Error(`Unsupported Swift declaration '${kind}'`);
       this.lines();
     }
@@ -167,28 +213,44 @@ class Parser {
     const result: Statement[] = [];
     this.lines();
     while (!this.eat("}")) {
+      result.push(this.statement());
+      this.lines();
+    }
+    return result;
+  }
+
+  private statement(): Statement {
       if (this.eat("let") || this.eat("var")) {
         const name = this.name();
         if (this.eat(":")) this.until(["="]);
         this.need("=");
-        result.push({ kind: "bind", name, value: this.expression() });
+        return { kind: "bind", name, value: this.expression() };
       } else if (this.eat("return")) {
-        result.push({ kind: "return", value: ["\n", "}"].includes(this.peek()) ? undefined : this.expression() });
+        return { kind: "return", value: ["", "\n", "}"].includes(this.peek()) ? undefined : this.expression() };
+      } else if (this.eat("for")) {
+        const name = this.name();
+        this.need("in");
+        const iterable = this.expression(1, false);
+        return { kind: "for", name, iterable, body: this.block() };
+      } else if (this.eat("while")) {
+        const test = this.expression(1, false);
+        return { kind: "while", test, body: this.block() };
       } else if (this.eat("if")) {
         const binding = this.eat("let") ? this.name() : undefined;
         if (binding) this.need("=");
         const test = this.expression(1, false);
         const yes = this.block();
         const no = this.eat("else") ? this.block() : [];
-        result.push({ kind: "if", test, binding, yes, no });
+        return { kind: "if", test, binding, yes, no };
       } else if (this.eat("guard")) {
         const test = this.expression(1, false);
         this.need("else");
-        result.push({ kind: "guard", test, failure: this.block() });
-      } else result.push({ kind: "expression", value: this.expression() });
-      this.lines();
-    }
-    return result;
+        return { kind: "guard", test, failure: this.block() };
+      } else if (this.eat("print")) {
+        const args = this.eat("(") ? this.commaList(")", () => this.argument()) : [];
+        return { kind: "expression", value: { kind: "call", callee: { kind: "name", name: "print" }, args } };
+      }
+      return { kind: "expression", value: this.expression() };
   }
 
   private closure(): Expression {
@@ -228,11 +290,17 @@ class Parser {
     const token = this.peek();
     if (token === "{") return this.closure();
     this.take();
+    if (token === "(") {
+      const value = this.expression();
+      this.need(")");
+      return value;
+    }
     if (token === ".") return { kind: "member", name: this.name() };
     if (token === "[") return { kind: "array", items: this.commaList("]", () => this.expression()) };
     if (token.startsWith('"')) return { kind: "string", source: token.slice(1, -1) };
     if (token.startsWith("\\.")) return { kind: "name", name: token.slice(2) };
     if (/^\d/.test(token)) return { kind: "literal", value: Number(token) };
+    if (token === "-") return { kind: "binary", operator: "-", left: { kind: "literal", value: 0 }, right: this.expression(9) };
     if (token === "true" || token === "false" || token === "nil") {
       return { kind: "literal", value: token === "nil" ? null : token === "true" };
     }
@@ -285,8 +353,12 @@ class Parser {
   }
 }
 
+export function parseSwiftProgram(source: string, allowStatements: boolean) {
+  return new Parser(lex(source)).program(allowStatements);
+}
+
 export function parseSwiftDeclarations(sources: string[]) {
-  return sources.flatMap((source) => new Parser(lex(source)).declarations());
+  return sources.flatMap((source) => parseSwiftProgram(source, false).declarations);
 }
 
 export function parseSwiftExpression(source: string) {

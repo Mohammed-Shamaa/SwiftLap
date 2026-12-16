@@ -1,7 +1,7 @@
-import { parseSwiftDeclarations, parseSwiftExpression, type Declaration, type Expression, type Statement } from "./swift-web-syntax";
+import { parseSwiftDeclarations, parseSwiftExpression, parseSwiftProgram, type Declaration, type Expression, type Statement } from "./swift-web-syntax";
 
 type Primitive = string | number | boolean | null;
-type Value = Primitive | Value[] | Instance | TypeValue | EnumValue | Binding | Callable | WebView;
+type Value = Primitive | Value[] | Instance | TypeValue | EnumValue | Binding | Callable | WebView | { kind: "range"; start: number; end: number; inclusive: boolean };
 type Callable = (args: EvaluatedArgument[], key: string, dismiss?: () => void) => Value;
 type EvaluatedArgument = { label?: string; value: Value };
 type Scope = { values: Map<string, Value>; parent?: Scope; dismiss?: () => void };
@@ -57,6 +57,7 @@ function number(value: Value) {
 function label(value: Value): string {
   if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return String(value);
   if (kind(value, "enum")) return value.name;
+  if (Array.isArray(value)) return "[" + value.map((item) => item === null ? "nil" : label(item)).join(", ") + "]";
   if (value === null) return "";
   throw new Error("Expected a text value");
 }
@@ -110,6 +111,8 @@ export class SwiftWebRuntime {
   private readonly global = scope();
   private readonly interpolations = new Map<string, Expression>();
   private readonly activeState = new Set<string>();
+  private readonly consoleFunctions = new Map<string, { parameters: string[]; body: Statement[] }>();
+  private consoleOutput: string[] = [];
   private budget = 35_000;
 
   constructor(sources: string[], private readonly entry: string) {
@@ -121,6 +124,40 @@ export class SwiftWebRuntime {
       if (declarations.has(declaration.name)) throw new Error(`Duplicate declaration '${declaration.name}'`);
       declarations.set(declaration.name, declaration);
     }
+  }
+
+  runConsole(sources: string[], entry: string): string[] {
+    if (sources.length > 256 || sources.reduce((total, source) => total + source.length, 0) > 512_000) {
+      throw new Error("This Swift console run exceeds its source limit (256 files or 512 KiB of Swift code).");
+    }
+    this.consoleOutput = [];
+    this.consoleFunctions.clear();
+    this.global.values.clear();
+    this.global.values.set("print", (args) => {
+      if (this.consoleOutput.length < 200) this.consoleOutput.push(args.map(({ value }) => label(value)).join(" "));
+      return null;
+    });
+    this.global.values.set("String", (args) => label(args[0]?.value ?? ""));
+    this.global.values.set("Int", (args) => number(args[0]?.value ?? 0));
+    this.global.values.set("abs", (args) => Math.abs(number(args[0]?.value ?? 0)));
+    this.global.values.set("min", (args) => Math.min(...args.map(({ value }) => number(value))));
+    this.global.values.set("max", (args) => Math.max(...args.map(({ value }) => number(value))));
+    for (const source of sources) {
+      const program = parseSwiftProgram(source, true);
+      for (const declaration of program.declarations) {
+        if (declaration.kind === "extension") continue;
+        for (const [name, fn] of declaration.methods) this.consoleFunctions.set(name, fn);
+      }
+      for (const [name, fn] of program.functions) this.consoleFunctions.set(name, fn);
+      for (const [i, statement] of program.statements.entries()) {
+        this.budget = 35_000;
+        const outcome = this.statements([statement], this.global, entry + "/" + i);
+        if ("values" in outcome) for (const value of outcome.values) {
+          if (this.consoleOutput.length < 200) this.consoleOutput.push(label(value));
+        }
+      }
+    }
+    return [...this.consoleOutput];
   }
 
   render(): WebView {
@@ -150,6 +187,13 @@ export class SwiftWebRuntime {
       if (kind(target, "binding")) return target;
     }
     if (types.has(name) || this.declarations.has(name)) return { kind: "type", name };
+    if (this.consoleFunctions.has(name)) return (args, key) => {
+      const fn = this.consoleFunctions.get(name)!;
+      const local = scope(this.global);
+      fn.parameters.forEach((param, index) => local.values.set(param, args[index]?.value ?? null));
+      const outcome = this.statements(fn.body, local, key);
+      return "returned" in outcome ? outcome.returned : outcome.values.at(-1) ?? null;
+    };
     if (primitives.has(name) || name === "ForEach" || name === "NavigationStack") {
       return (args, key) => this.component(name, args, key);
     }
@@ -190,6 +234,33 @@ export class SwiftWebRuntime {
         case "guard":
           if (!this.evaluate(statement.test, environment, location)) return this.statements(statement.failure, environment, location);
           break;
+        case "for": {
+          const iterable = this.evaluate(statement.iterable, environment, location);
+          const items = Array.isArray(iterable) ? iterable : kind(iterable, "range")
+            ? Array.from({ length: Math.min(Math.max(0, iterable.end - iterable.start + (iterable.inclusive ? 1 : 0)), 1000) }, (_, index) => iterable.start + index)
+            : null;
+          if (!items || items.length > 1000) throw new Error("Console loops support arrays and ranges up to 1,000 values.");
+          for (const [itemIndex, item] of items.entries()) {
+            this.step();
+            const local = scope(environment);
+            local.values.set(statement.name, item);
+            const result = this.statements(statement.body, local, location + "/" + itemIndex);
+            if ("returned" in result) return result;
+            values.push(...result.values);
+          }
+          break;
+        }
+        case "while": {
+          let iteration = 0;
+          while (this.evaluate(statement.test, environment, location) && iteration++ < 1000) {
+            this.step();
+            const result = this.statements(statement.body, environment, location + "/" + iteration);
+            if ("returned" in result) return result;
+            values.push(...result.values);
+          }
+          if (iteration >= 1000) throw new Error("Console loop reached the 1,000 iteration limit.");
+          break;
+        }
         case "if": {
           const value = this.evaluate(statement.test, environment, location);
           const local = scope(environment);
@@ -209,7 +280,7 @@ export class SwiftWebRuntime {
     this.step();
     switch (expression.kind) {
       case "literal": return expression.value;
-      case "string": return expression.source.replace(/\\\(([^()]*)\)/g, (_, source: string) => {
+      case "string": return expression.source.replace(/\\\(([^()]*(?:\([^()]*\)[^()]*)*)\)/g, (_, source: string) => {
         let parsed = this.interpolations.get(source);
         if (!parsed) {
           parsed = parseSwiftExpression(source);
@@ -284,6 +355,9 @@ export class SwiftWebRuntime {
       case "<": return number(lhs) < number(rhs);
       case ">=": return number(lhs) >= number(rhs);
       case "<=": return number(lhs) <= number(rhs);
+      case "%": return number(lhs) % number(rhs);
+      case "...": return { kind: "range", start: number(lhs), end: number(rhs), inclusive: true };
+      case "..<": return { kind: "range", start: number(lhs), end: number(rhs), inclusive: false };
       default: throw new Error(`Unsupported Swift operator '${operator}'`);
     }
   }

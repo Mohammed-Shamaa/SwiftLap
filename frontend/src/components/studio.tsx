@@ -83,6 +83,9 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
   const [previewWidth, setPreviewWidth] = useState(38);
   const workspaceRef = useRef<HTMLElement>(null);
   const [panelOpen, setPanelOpen] = useState(true);
+  const [bottomTab, setBottomTab] = useState<"problems" | "console">("problems");
+  const [consoleLines, setConsoleLines] = useState<string[]>([]);
+  const [consoleMode, setConsoleMode] = useState(false);
   const instance = useRef<editor.IStandaloneCodeEditor>(null);
   const monaco = useRef<Parameters<OnMount>[1]>(null);
   const request = useRef<AbortController>(null);
@@ -109,11 +112,43 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
     request.current = controller;
     setState("running");
     setIssues([]);
+    setConsoleLines([]);
     setIssuePath(workspace.entry);
     try {
       await commitEdits();
       if (controller.signal.aborted) return;
       const source = files.find(({ path }) => path === workspace.entry)?.source ?? "";
+      const usesSwiftUI = files.some(({ source: fileSource }) =>
+        /:\s*(?:SwiftUI\.)?View\b|\b(?:@StateObject|@ObservedObject|@EnvironmentObject)\b/.test(fileSource));
+      if (!usesSwiftUI) {
+        try {
+          const { SwiftWebRuntime } = await import("@/lib/swift-web-runtime");
+          if (controller.signal.aborted) return;
+          const runtime = new SwiftWebRuntime([], "Console");
+          const lines = runtime.runConsole(files.map((file) => file.source), workspace.entry);
+          setConsoleLines(lines.length ? lines : ["Program completed with no output."]);
+          setConsoleMode(true);
+          setInteractive(undefined);
+          setResult(undefined);
+          setIssues([]);
+          setBottomTab("console");
+          setPanelOpen(true);
+          setState("success");
+          return;
+        } catch (error) {
+          if (controller.signal.aborted) return;
+          const message = error instanceof Error ? error.message : "This Swift program could not be interpreted.";
+          setConsoleMode(true);
+          setInteractive(undefined);
+          setResult(undefined);
+          setIssues([{ message, line: 1, column: 1 }]);
+          setBottomTab("problems");
+          setState("error");
+          setPanelOpen(true);
+          return;
+        }
+      }
+      setConsoleMode(false);
       const entryType = /\bstruct\s+(\w+)\s*:\s*(?:SwiftUI\.)?View\b/.exec(source)?.[1];
       if (entryType && /^\s*@StateObject\s+(?:(?:private|fileprivate|internal|public)\s+)?var\b/m.test(source)) {
         try {
@@ -272,6 +307,8 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
     setIssuePath(undefined);
     setResult(undefined);
     setInteractive(undefined);
+    setConsoleLines([]);
+    setConsoleMode(false);
   }
 
   function openFile(path: string) {
@@ -365,7 +402,7 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
             title="Run preview (Ctrl or Cmd + Enter)"><Play size={14} fill="currentColor" /> Run</button>
         </div>
       </header>
-      <main ref={workspaceRef} className="workspace" style={{
+      <main ref={workspaceRef} className={consoleMode ? "workspace console-mode" : "workspace"} style={{
         "--explorer-requested-width": explorerWidth === undefined ? undefined : `${explorerWidth}px`,
         "--preview-width": `${previewWidth}%`,
       } as CSSProperties}>
@@ -434,11 +471,18 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
             /> : <div className="editor-placeholder">{selected ? "This file is included in the project ZIP." : "Select a file to edit."}</div>}
           </div>
           <div className="problems">
-            <button type="button" className="problem-toggle" aria-expanded={panelOpen} onClick={() => setPanelOpen(!panelOpen)}>
-              <ChevronDown size={14} className={panelOpen ? "" : "folded"} /> Problems
-              <span className={issues.length ? "issue-count has-error" : "issue-count"}>{issues.length}</span>
-            </button>
-            {panelOpen && <div className="problem-list" aria-live="polite">
+            <div className="bottom-tabs" role="tablist" aria-label="Run output">
+              <button role="tab" aria-selected={bottomTab === "problems"} className={bottomTab === "problems" ? "bottom-tab active-bottom-tab" : "bottom-tab"}
+                onClick={() => { setBottomTab("problems"); setPanelOpen(!panelOpen || bottomTab !== "problems"); }}>
+                <ChevronDown size={14} className={panelOpen && bottomTab === "problems" ? "" : "folded"} /> Problems
+                <span className={issues.length ? "issue-count has-error" : "issue-count"}>{issues.length}</span>
+              </button>
+              <button role="tab" aria-selected={bottomTab === "console"} className={bottomTab === "console" ? "bottom-tab active-bottom-tab" : "bottom-tab"}
+                onClick={() => { setBottomTab("console"); setPanelOpen(!panelOpen || bottomTab !== "console"); }}>
+                <ChevronDown size={14} className={panelOpen && bottomTab === "console" ? "" : "folded"} /> Console
+              </button>
+            </div>
+            {panelOpen && bottomTab === "problems" && <div className="problem-list" role="tabpanel" aria-live="polite">
               {issues.length === 0 ? <span>No problems reported.</span> : issues.map((issue, index) => {
                 const path = issue.path ?? issuePath;
                 const source = project.files.find((file) => file.path === path)?.content;
@@ -454,11 +498,14 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
                 </div>;
               })}
             </div>}
+            {panelOpen && bottomTab === "console" && <div className="console-list" role="tabpanel" aria-live="polite">
+              {consoleLines.length ? consoleLines.map((line, index) => <pre key={index}>{line}</pre>) : <span>Run a Swift program to see its output.</span>}
+            </div>}
           </div>
         </section>
-        <WorkspaceDivider label="Resize phone preview" panelId="phone-preview" side="right"
-          resize={resizePreview} reset={() => setPreviewWidth(38)} />
-        <section id="phone-preview" className="preview-pane" aria-label="Phone preview">
+        {!consoleMode && <WorkspaceDivider label="Resize phone preview" panelId="phone-preview" side="right"
+          resize={resizePreview} reset={() => setPreviewWidth(38)} />}
+        {!consoleMode && <section id="phone-preview" className="preview-pane" aria-label="Phone preview">
           <div className="preview-header">
             <h2><Smartphone size={16} /> Preview</h2>
             <select aria-label="Preview size" value={compact ? "compact" : "standard"}
@@ -481,7 +528,7 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
           </div>
           <div className="preview-status" role="status"><span className={state} />{entry ? status : "Choose a Swift file for Preview"}</div>
           {entry && <div className="preview-entry" title={entry.path}>{entry.path}</div>}
-        </section>
+        </section>}
       </main>
       <footer className="statusbar"><span><Braces size={13} /> SwiftUI Playground</span><span>Swift · UTF-8</span></footer>
     </div>

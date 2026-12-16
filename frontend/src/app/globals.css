@@ -42,6 +42,7 @@ button:disabled { cursor: wait; opacity: .7; }
   display: grid;
   grid-template-columns: var(--explorer-width) 10px minmax(280px, 1fr) 10px clamp(250px, var(--preview-width, 38%), calc(100% - var(--explorer-width) - 300px));
 }
+.workspace.console-mode { grid-template-columns: var(--explorer-width) 10px minmax(280px, 1fr); }
 .explorer { background: #161720; border-right: 1px solid var(--border); padding: 18px 10px; }
 .explorer h2 { margin: 0 0 22px 10px; color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
 .folder, .file { display: flex; align-items: center; gap: 8px; padding: 8px 10px; font-size: 13px; }
@@ -56,7 +57,9 @@ button:disabled { cursor: wait; opacity: .7; }
 .editor-surface > section { position: absolute; inset: 0; }
 .editor-loading { color: var(--muted); font-size: 13px; }
 .problems { background: #181922; border-top: 1px solid var(--border); min-height: 38px; }
-.problem-toggle { display: flex; align-items: center; gap: 8px; margin: 4px 10px; padding: 5px; font-size: 13px; }
+.bottom-tabs { display: flex; align-items: center; gap: 4px; margin-inline: 10px; border-bottom: 1px solid var(--border); }
+.bottom-tab { display: flex; align-items: center; gap: 7px; padding: 8px 6px; color: var(--muted); font-size: 13px; border-bottom: 2px solid transparent; }
+.active-bottom-tab { color: #eae8f3; border-bottom-color: var(--accent); }
 .folded { transform: rotate(-90deg); }
 .issue-count { min-width: 19px; border-radius: 10px; background: #2d2d3c; padding: 0 5px; font-size: 11px; text-align: center; }
 .has-error { color: #ffd1d1; background: #653447; }
@@ -64,6 +67,8 @@ button:disabled { cursor: wait; opacity: .7; }
 .problem-list button { display: flex; gap: 7px; text-align: left; padding: 5px 0; color: #ffbac6; }
 .problem-list svg { flex-shrink: 0; margin-top: 2px; }
 .problem-list .problem-suggestion { color: var(--accent); margin-inline-start: 21px; }
+.console-list { max-height: 152px; min-height: 65px; overflow: auto; padding: 8px 17px 12px; color: #d8d6e5; font: 12px/1.6 Consolas, monospace; }
+.console-list pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .workspace-divider { display: grid; place-items: center; background: #191a24; cursor: col-resize; touch-action: none; user-select: none; }
 .workspace-divider::after { content: ""; width: 2px; height: 44px; border-radius: 2px; background: #58536c; }
 .workspace-divider:is(:hover, :focus-visible, :active)::after { background: var(--accent); }

@@ -120,7 +120,13 @@ export function AiChat({ file, close, open }: { file?: FileContext; close: () =>
         Include {file.path.split("/").at(-1)}{file.source.length > 24_000 ? " (first 24,000 characters)" : ""}
       </label>}
       <textarea aria-label="Message for SwiftLab AI" dir="auto" placeholder="Ask SwiftLab AI…" maxLength={6000}
-        value={question} disabled={sending} onChange={(event) => setQuestion(event.target.value)} />
+        value={question} readOnly={sending} onChange={(event) => setQuestion(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
+          event.preventDefault();
+          if (!event.repeat) event.currentTarget.form?.requestSubmit();
+        }} />
+      <span className="ai-shortcut">Enter to send · Shift+Enter for a new line</span>
       <div className="ai-actions">
         <input type="file" hidden ref={input} aria-label="AI image file" accept="image/jpeg,image/png,image/webp"
           onChange={(event) => {

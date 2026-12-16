@@ -89,6 +89,7 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
   const [bottomTab, setBottomTab] = useState<"problems" | "console">("problems");
   const [consoleLines, setConsoleLines] = useState<string[]>([]);
   const [aiOpen, setAiOpen] = useState(false);
+  const [showAiTip, setShowAiTip] = useState(false);
   const [consoleMode, setConsoleMode] = useState(false);
   const swiftProduct = useRef("");
   const instance = useRef<editor.IStandaloneCodeEditor>(null);
@@ -102,6 +103,26 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
   const latestProject = useRef(project);
   const initialProject = useRef(project);
   const tree = useMemo(() => fileTree(project.files), [project.files]);
+
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      try {
+        setShowAiTip(localStorage.getItem("swiftlab-ai-tip-seen") !== "1");
+      } catch {
+        setShowAiTip(true);
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
+
+  function dismissAiTip() {
+    setShowAiTip(false);
+    try {
+      localStorage.setItem("swiftlab-ai-tip-seen", "1");
+    } catch {
+      // The tip can still be dismissed while the editor is open.
+    }
+  }
 
   function resizePreview(width: number) {
     const total = workspaceRef.current?.clientWidth;
@@ -422,9 +443,18 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
         <div className="top-actions">
           <button type="button" className="projects-home" onClick={onProjects}><List size={15} /> Projects</button>
           {accountControls}
-          <button type="button" className="projects-home" aria-expanded={aiOpen} onClick={() => setAiOpen((open) => !open)}>
-            <Sparkles size={15} /> AI Chat
-          </button>
+          <div className="ai-launch">
+            <button type="button" className="ai-launch-button" aria-expanded={aiOpen} onClick={() => {
+              dismissAiTip();
+              setAiOpen((open) => !open);
+            }}>
+              <Sparkles size={16} aria-hidden="true" /> AI Chat
+            </button>
+            {showAiTip && !aiOpen && <div className="ai-launch-tip">
+              <div><strong>Need a hand in this project?</strong><p>Ask about your code or share a screenshot.</p></div>
+              <button type="button" aria-label="Dismiss AI Chat tip" onClick={dismissAiTip}><X size={15} /></button>
+            </div>}
+          </div>
           {project.files.some(({ path }) => path === "Package.swift") &&
             <input className="swift-product" aria-label="SwiftPM executable product" placeholder="Default executable"
               title="SwiftPM executable product. Leave blank to use the default." maxLength={80}

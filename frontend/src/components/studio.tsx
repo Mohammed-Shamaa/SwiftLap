@@ -2,7 +2,7 @@
 
 import { strFromU8 } from "fflate";
 import Editor, { loader, type OnMount } from "@monaco-editor/react";
-import { BatteryFull, Braces, ChevronDown, CircleAlert, CodeXml, Download, FilePlus2, FolderOpen, List, Play, Plus, Radio, Signal, Smartphone, Wifi, X } from "lucide-react";
+import { BatteryFull, Braces, ChevronDown, CircleAlert, CodeXml, Download, FilePlus2, FolderOpen, List, Play, Plus, Radio, Signal, Smartphone, Sparkles, Wifi, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import type { editor } from "monaco-editor";
 import { dependencies } from "../../package.json";
@@ -10,6 +10,7 @@ import { MAX_PROJECT_PREVIEW_BYTES, MAX_PROJECT_PREVIEW_FILES, parseResponse, ty
 import { exportProject, fileLanguage, filename, fileTree, validPath, type Project, type ProjectSummary } from "@/lib/projects";
 import { ProjectFileTree } from "./file-tree";
 import { PhoneContent } from "./phone";
+import { AiChat } from "./ai-chat";
 import { InteractivePhone } from "./interactive-phone";
 import type { SwiftWebRuntime, WebView } from "@/lib/swift-web-runtime";
 import type { DraftEdit, Saved } from "./projects";
@@ -87,6 +88,7 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
   const [panelOpen, setPanelOpen] = useState(true);
   const [bottomTab, setBottomTab] = useState<"problems" | "console">("problems");
   const [consoleLines, setConsoleLines] = useState<string[]>([]);
+  const [aiOpen, setAiOpen] = useState(false);
   const [consoleMode, setConsoleMode] = useState(false);
   const swiftProduct = useRef("");
   const instance = useRef<editor.IStandaloneCodeEditor>(null);
@@ -420,6 +422,9 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
         <div className="top-actions">
           <button type="button" className="projects-home" onClick={onProjects}><List size={15} /> Projects</button>
           {accountControls}
+          <button type="button" className="projects-home" aria-expanded={aiOpen} onClick={() => setAiOpen((open) => !open)}>
+            <Sparkles size={15} /> AI Chat
+          </button>
           {project.files.some(({ path }) => path === "Package.swift") &&
             <input className="swift-product" aria-label="SwiftPM executable product" placeholder="Default executable"
               title="SwiftPM executable product. Leave blank to use the default." maxLength={80}
@@ -562,6 +567,8 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
           {entry && <div className="preview-entry" title={entry.path}>{entry.path}</div>}
         </section>}
       </main>
+      <AiChat open={aiOpen} close={() => setAiOpen(false)} file={selected && typeof selected.content === "string"
+        ? { path: selected.path, source: selected.content } : undefined} />
       <footer className="statusbar"><span><Braces size={13} /> SwiftUI Playground</span><span>Swift · UTF-8</span></footer>
     </div>
   );

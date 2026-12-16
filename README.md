@@ -109,3 +109,25 @@ Use Swift 6.2 on Linux or macOS for the last command. GitHub Actions also builds
 With Compose running, run `npx playwright install chromium` and `npm run test:e2e` from `frontend` to check the full editor-to-preview flow in Chromium.
 
 Set `SWIFTLAB_CAFE_DIR` to the extracted original Campus Café project folder to include the browser test for its images, quantity changes, cart, invoice, and confirmation. The test imports that folder without editing it.
+
+## SwiftLab AI chat
+
+Set these server-side environment variables on the Vercel frontend project and
+redeploy. Keep the API key in Vercel as a sensitive Production variable.
+
+```dotenv
+GoogleAI__ApiKey=<Gemini API key>
+GoogleAI__Enabled=true
+GoogleAI__GeminiModel=gemini-3.5-flash
+GoogleAI__FallbackModel=gemini-3.5-flash-lite
+GoogleAI__FallbackModel2=gemini-3.1-flash-lite
+```
+
+Open a project, then click **AI Chat**. Sign-in and the existing PostgreSQL
+configuration are required. The chat supports JPG, PNG and WebP up to 2 MiB
+and sends source from the open file only when the user checks the include
+option. Messages, selected source, and attachments are sent to Gemini.
+Conversation history is kept in the editor session, and the most recent image
+can be included for follow-up questions. SwiftLab limits each account to 20
+provider attempts per UTC day. Gemini availability, quota, and billing depend
+on the Google AI project associated with the API key.

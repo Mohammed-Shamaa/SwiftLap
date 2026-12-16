@@ -68,6 +68,14 @@ async function prepareSchema({ auth, pool }: ReturnType<typeof createAccountServ
       )
     `);
     await lock.query("ALTER TABLE swiftlab_runner_snapshot ADD COLUMN IF NOT EXISTS seed_id text");
+    await lock.query(`
+      CREATE TABLE IF NOT EXISTS swiftlab_ai_usage (
+        user_id text NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+        day date NOT NULL,
+        requests integer NOT NULL,
+        PRIMARY KEY (user_id, day)
+      )
+    `);
     await lock.query("COMMIT");
   } catch (error) {
     await lock.query("ROLLBACK").catch(() => {});

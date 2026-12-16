@@ -14,8 +14,9 @@ function validFile(file: unknown): file is { path: string; source: string; encod
 export async function runSwiftSandbox(snapshotId: string, body: Buffer): Promise<Response> {
   let files: unknown;
   let product: unknown;
+  let operation: unknown;
   try {
-    ({ files, product } = JSON.parse(body.toString()));
+    ({ files, product, operation } = JSON.parse(body.toString()));
   } catch {
     return Response.json({ message: "Invalid project." }, { status: 400 });
   }
@@ -24,6 +25,10 @@ export async function runSwiftSandbox(snapshotId: string, body: Buffer): Promise
     return Response.json({ message: "Invalid Swift project files." }, { status: 400 });
   }
   const pack = files.some(({ path }) => path === "Package.swift");
+  const testPackage = operation === "test";
+  if (operation !== undefined && (!testPackage || !pack || product !== undefined)) {
+    return Response.json({ message: "Test requires a Swift package and runs all of its test targets." }, { status: 400 });
+  }
   if (product !== undefined && (!pack || typeof product !== "string" ||
       !/^[A-Za-z0-9_][A-Za-z0-9_. -]{0,79}$/.test(product))) {
     return Response.json({ message: "Enter a valid SwiftPM executable product name." }, { status: 400 });
@@ -40,7 +45,7 @@ export async function runSwiftSandbox(snapshotId: string, body: Buffer): Promise
       ? { allow: ["github.com", "codeload.github.com", "objects.githubusercontent.com"] }
       : "deny-all",
     resources: { vcpus: 1 },
-    timeout: githubDependencies ? 48_000 : 25_000,
+    timeout: githubDependencies || testPackage ? 48_000 : 25_000,
   });
   try {
     const paths = files.map(({ path }) => root + "/" + path);
@@ -71,7 +76,8 @@ export async function runSwiftSandbox(snapshotId: string, body: Buffer): Promise
     const flags = files.some(({ source }) => /^\s*@main\b/m.test(source)) ? ["-parse-as-library"] : [];
     // The shell program is fixed. Source filenames are positional arguments.
     const invocation = pack
-      ? 'PATH=/opt/swiftlab/usr/bin:$PATH swift run -j 1' + (githubDependencies ? ' --force-resolved-versions' : '') + ' "$@"'
+      ? 'PATH=/opt/swiftlab/usr/bin:$PATH swift ' + (testPackage ? 'test' : 'run') +
+        ' -j 1' + (githubDependencies ? ' --force-resolved-versions' : '') + ' "$@"'
       : '"/opt/swiftlab/usr/bin/swiftc" -module-name SwiftLabProgram "$@" -o /tmp/swiftlab-program && /tmp/swiftlab-program';
     const result = await sandbox.runCommand({
       cmd: "bash",

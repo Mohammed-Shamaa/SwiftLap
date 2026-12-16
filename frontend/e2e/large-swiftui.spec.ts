@@ -26,7 +26,12 @@ test("renders and interacts with a 97-file SwiftUI project", async ({ page }, in
             TextField("Project title", text: $name)
             Text("Title: \\(name)")
             Toggle("Show details", isOn: $enabled)
-            if enabled { Text("Details enabled") }
+            if enabled {
+              Text("Details enabled")
+              ForEach(1..<31) { index in
+                Text("Dynamic item \\(index)")
+              }
+            }
             LazyVStack {
               ${rows.map((i) => `Row${i}()`).join("\n")}
             }
@@ -49,4 +54,5 @@ test("renders and interacts with a 97-file SwiftUI project", async ({ page }, in
   await expect(phone.getByText("Title: Kitchen inventory")).toBeVisible();
   await phone.getByRole("checkbox", { name: "Show details" }).check();
   await expect(phone.getByText("Details enabled")).toBeVisible();
+  await expect(phone.getByText(/^Dynamic item \d+$/)).toHaveCount(30);
 });

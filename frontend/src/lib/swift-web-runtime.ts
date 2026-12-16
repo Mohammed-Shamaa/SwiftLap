@@ -464,8 +464,17 @@ export class SwiftWebRuntime {
   private component(name: string, args: EvaluatedArgument[], key: string): Value {
     const { positional, named } = evaluateArgs(args);
     if (name === "ForEach") {
-      const array = positional[0];
-      if (!Array.isArray(array) || array.length > 256) throw new Error("ForEach needs a bounded Swift array");
+      const collection = positional[0] ?? null;
+      let array: Value[] | undefined;
+      if (Array.isArray(collection)) array = collection;
+      if (kind(collection, "range")) {
+        const { start, end, inclusive } = collection;
+        const count = end - start + Number(inclusive);
+        if (Number.isSafeInteger(start) && Number.isSafeInteger(end) && end >= start && count <= 256) {
+          array = Array.from({ length: count }, (_, index) => start + index);
+        }
+      }
+      if (!array || array.length > 256) throw new Error("ForEach supports up to 256 array items or integer range values.");
       return array.flatMap((value, index) => views(call(positional[1] ?? null, [{ value }], `${key}/item${index}`)));
     }
     const result = view(name === "NavigationStack" ? "Root" : stackAliases[name] ?? name);

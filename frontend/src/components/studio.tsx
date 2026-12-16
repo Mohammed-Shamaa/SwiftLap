@@ -106,7 +106,7 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
     if (total) setPreviewWidth(100 * width / total);
   }
 
-  const run = useCallback(async (workspace: Project) => {
+  const run = useCallback(async (workspace: Project, operation?: "test") => {
     if (!workspace.entry) return;
     const files = workspace.files.flatMap((file) => file.path.endsWith(".swift") && typeof file.content === "string"
       ? [{ path: file.path, source: file.content }] : []);
@@ -123,7 +123,7 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
       const source = files.find(({ path }) => path === workspace.entry)?.source ?? "";
       const usesSwiftUI = files.some(({ source: fileSource }) =>
         /:\s*(?:SwiftUI\.)?View\b|\b(?:@StateObject|@ObservedObject|@EnvironmentObject)\b/.test(fileSource));
-      if (!usesSwiftUI) {
+      if (!usesSwiftUI || operation === "test") {
         try {
           let payload = JSON.stringify({ files });
           if (files.some(({ path }) => path === "Package.swift")) {
@@ -133,7 +133,8 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
             const packageFiles = await Promise.all(workspace.files.map(async ({ path, content }) =>
               typeof content === "string" ? { path, source: content }
                 : { path, source: btoa(strFromU8(new Uint8Array(await content.arrayBuffer()), true)), encoding: "base64" }));
-            payload = JSON.stringify({ files: packageFiles, product: swiftProduct.current.trim() || undefined });
+            const product = operation ? undefined : swiftProduct.current.trim() || undefined;
+            payload = JSON.stringify({ files: packageFiles, product, operation });
           }
           const response = await fetch("/api/swift-run", {
             method: "POST", headers: { "content-type": "application/json" },
@@ -175,7 +176,7 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
       }
       setConsoleMode(false);
       const entryType = /\bstruct\s+(\w+)\s*:\s*(?:SwiftUI\.)?View\b/.exec(source)?.[1];
-      if (entryType && files.some(({ source }) => /@StateObject\b|@ObservedObject\b|\b(?:LazyVStack|LazyHStack|List|Section|Group|Form|Toggle|TextField|SecureField)\s*[{(]/.test(source))) {
+      if (entryType && files.some(({ source }) => /@StateObject\b|@ObservedObject\b|\b(?:ForEach|LazyVStack|LazyHStack|List|Section|Group|Form|Toggle|TextField|SecureField)\s*[{(]/.test(source))) {
         try {
           const { SwiftWebRuntime } = await import("@/lib/swift-web-runtime");
           if (controller.signal.aborted) return;
@@ -437,6 +438,9 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
         <aside id="file-explorer" className="explorer" aria-label="File explorer">
           <h2>Explorer</h2>
           <div className="project-actions">
+            {project.files.some(({ path }) => path === "Package.swift") &&
+              <button type="button" disabled={busy || state === "running" || !project.entry}
+                onClick={() => void run(project, "test")}>Test Package</button>}
             <button type="button" disabled={busy} onClick={() => showForm("project")}><Plus size={14} /> New Project</button>
             <button type="button" disabled={busy} onClick={() => folderInput.current?.click()}><FolderOpen size={14} /> Open Folder</button>
             <input hidden multiple type="file" aria-label="Project folder" ref={(element) => {

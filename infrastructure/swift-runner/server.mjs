@@ -56,12 +56,15 @@ createServer(async (req, res) => {
       if (size > 512 * 1024) { send(413, { message: "Project exceeds the compiler request limit." }); return; }
       chunks.push(chunk);
     }
-    const { files, product } = JSON.parse(Buffer.concat(chunks).toString());
+    const { files, product, operation } = JSON.parse(Buffer.concat(chunks).toString());
     if (!Array.isArray(files) || !files.length || files.length > 128 || !files.every(validFile) ||
         new Set(files.map((file) => file.path)).size !== files.length) {
       return send(400, { message: "Invalid Swift project files." });
     }
     const pack = files.some((file) => file.path === "Package.swift");
+    if (operation !== undefined && (operation !== "test" || !pack || product !== undefined)) {
+      return send(400, { message: "Test requires a Swift package and runs all of its test targets." });
+    }
     if (!pack && files.some(({ path, encoding }) => encoding || !path.endsWith(".swift"))) {
       return send(400, { message: "Project resources require a root Package.swift." });
     }
@@ -80,7 +83,8 @@ createServer(async (req, res) => {
     const sources = files.map((file) => "/src/" + file.path);
     const compilerFlags = files.some((file) => /^\s*@main\b/m.test(file.source)) ? ["-parse-as-library"] : [];
     const args = pack
-      ? ["sh", "-c", 'cp -R /src/. /tmp/project && cd /tmp/project && swift run -j 2 "$@"', "swiftlab", ...(product ? [product] : [])]
+      ? ["sh", "-c", 'cp -R /src/. /tmp/project && cd /tmp/project && action="$1" && shift && swift "$action" -j 2 "$@"',
+        "swiftlab", operation === "test" ? "test" : "run", ...(product ? [product] : [])]
       : ["sh", "-c", 'swiftc -module-name SwiftLabProgram "$@" -o /tmp/program && /tmp/program', "swiftlab", ...compilerFlags, ...sources];
     const result = await docker([
       "run", "--pull=never", "--rm", "--name", name, "--network=none", "--read-only",

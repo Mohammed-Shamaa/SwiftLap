@@ -106,6 +106,12 @@ function RenderInteractive({ node, assets, perform, afterButton }: {
     case "Color":
     case "Rectangle": return <div className="live-shape" style={style} aria-hidden="true" />;
     case "ScrollView": return <div className="live-scroll" style={style}>{children}</div>;
+    case "List":
+    case "Form": return <div className="live-scroll live-list" style={style}>{children}</div>;
+    case "Section": return <section className="live-section" style={style}>
+      {node.text && <h3>{node.text}</h3>}
+      <div className="live-section-body">{children}</div>
+    </section>;
     case "HStack": return <div className="live-stack live-horizontal" style={style}>{children}</div>;
     case "ZStack": return <div className="live-overlay" style={style}>{children}</div>;
     case "ToolbarItem": return <div className="live-toolbar" style={style}>{children}</div>;

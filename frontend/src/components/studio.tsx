@@ -19,6 +19,42 @@ loader.config({ paths: { vs: `/monaco/${dependencies["monaco-editor"]}/vs` } });
 
 type RunState = "ready" | "running" | "success" | "error";
 
+function PhoneFrame({ compact, live, children }: { compact: boolean; live: boolean; children: ReactNode }) {
+  const fullWidth = 460;
+  const fullHeight = 976;
+  const canvas = useRef<HTMLDivElement>(null);
+  const [fit, setFit] = useState(0.6);
+  useEffect(() => {
+    const element = canvas.current;
+    if (!element) return;
+    const resize = () => {
+      const style = window.getComputedStyle(element);
+      const availableWidth = element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      const availableHeight = Math.max(310, window.innerHeight - 152);
+      setFit(Math.min(1, Math.max(1, availableWidth) / fullWidth, availableHeight / fullHeight));
+    };
+    const observer = new ResizeObserver(resize);
+    observer.observe(element);
+    window.addEventListener("resize", resize);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", resize);
+    };
+  }, []);
+
+  return <div className="preview-canvas" ref={canvas}>
+    <div className="phone" style={{ width: fullWidth, height: fullHeight, zoom: fit * (compact ? 0.78 : 1) }}>
+      <div className="phone-screen">
+        <div className="device-bar" aria-hidden="true">
+          <span>9:41</span><i /><span><Signal size={16} /><Wifi size={16} /><BatteryFull size={21} /></span>
+        </div>
+        <div className={live ? "phone-content phone-content-live" : "phone-content"}>{children}</div>
+        <div className="home-indicator" aria-hidden="true"><span /></div>
+      </div>
+    </div>
+  </div>;
+}
+
 function WorkspaceDivider({ label, panelId, side, resize, reset }: {
   label: string;
   panelId: string;
@@ -577,22 +613,14 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
             <h2><Smartphone size={16} /> Preview</h2>
             <select aria-label="Preview size" value={compact ? "compact" : "standard"}
               onChange={(event) => setCompact(event.target.value === "compact")}>
-              <option value="standard">Standard</option><option value="compact">Compact</option>
+              <option value="standard">iPhone 17 Pro Max</option><option value="compact">Compact zoom</option>
             </select>
           </div>
-          <div className="preview-canvas">
-            <div className={compact ? "phone compact" : "phone"}>
-              <div className="phone-screen">
-                <div className="device-bar" aria-hidden="true"><span>9:41</span><i /><span><Signal size={13} /><Wifi size={13} /><BatteryFull size={17} /></span></div>
-                <div className={interactive ? "phone-content phone-content-live" : "phone-content"}>
-                  {interactive ? <InteractivePhone key={revision} {...interactive} files={project.files} /> :
-                    result ? <PhoneContent key={revision} preview={result} /> :
-                    <div className="empty-preview"><Smartphone size={24} /><span>{state === "running" ? "Building preview…" : state === "error" ? "See Problems for details" : "Run to see your view"}</span></div>}
-                </div>
-                <div className="home-indicator" aria-hidden="true" />
-              </div>
-            </div>
-          </div>
+          <PhoneFrame compact={compact} live={Boolean(interactive)}>
+            {interactive ? <InteractivePhone key={revision} {...interactive} files={project.files} /> :
+              result ? <PhoneContent key={revision} preview={result} /> :
+              <div className="empty-preview"><Smartphone size={24} /><span>{state === "running" ? "Building preview…" : state === "error" ? "See Problems for details" : "Run to see your view"}</span></div>}
+          </PhoneFrame>
           <div className="preview-status" role="status"><span className={state} />{entry ? status : "Choose a Swift file for Preview"}</div>
           {entry && <div className="preview-entry" title={entry.path}>{entry.path}</div>}
         </section>}

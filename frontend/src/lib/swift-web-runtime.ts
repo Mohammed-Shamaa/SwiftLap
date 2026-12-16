@@ -25,8 +25,8 @@ export type WebView = {
   message?: WebView[];
 };
 
-const stackAliases: Record<string, string> = { LazyVStack: "VStack", LazyHStack: "HStack", List: "ScrollView", Form: "ScrollView", Group: "VStack", Section: "VStack" };
-const primitives = new Set([...Object.keys(stackAliases), "Text", "TextField", "SecureField", "Toggle", "Button", "Image", "VStack", "HStack", "ZStack", "ScrollView", "Spacer", "Divider", "Rectangle", "Color", "ToolbarItem"]);
+const stackAliases: Record<string, string> = { LazyVStack: "VStack", LazyHStack: "HStack", Group: "VStack" };
+const primitives = new Set([...Object.keys(stackAliases), "List", "Form", "Section", "Text", "TextField", "SecureField", "Toggle", "Button", "Image", "VStack", "HStack", "ZStack", "ScrollView", "Spacer", "Divider", "Rectangle", "Color", "ToolbarItem"]);
 const types = new Set(["Decimal", "Color", "NumberFormatter", "NSDecimalNumber", "Locale", "RoundedRectangle"]);
 const colors: Record<string, string> = {
   white: "#fff", black: "#161421", clear: "transparent", primary: "#242135", gray: "#686779",
@@ -503,7 +503,8 @@ export class SwiftWebRuntime {
       ];
     } else if (typeof positional[0] === "function") result.children = views(call(positional[0], [], key + "/children"));
     if (name === "Section" && typeof positional[0] === "string" && typeof positional[1] === "function") {
-      result.children = [{ ...view("Text"), text: positional[0] }, ...views(call(positional[1], [], key + "/children"))];
+      result.text = positional[0];
+      result.children = views(call(positional[1], [], key + "/children"));
     }
     return result;
   }

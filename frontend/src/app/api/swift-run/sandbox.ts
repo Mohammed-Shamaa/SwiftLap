@@ -42,7 +42,7 @@ export async function runSwiftSandbox(snapshotId: string, body: Buffer): Promise
     const result = await sandbox.runCommand({
       cmd: "bash",
       cwd: root,
-      args: ["-c", `(ulimit -f 64; ${invocation}) >/tmp/swiftlab-output 2>&1; code=$?; head -c 64000 /tmp/swiftlab-output; exit "$code"`, "swiftlab", ...flags, ...paths],
+      args: ["-c", `( ${invocation} ) 2>&1 | head -c 64000; exit "\${PIPESTATUS[0]}"`, "swiftlab", ...flags, ...paths],
     });
     return Response.json({ output: await result.stdout(), exitCode: result.exitCode, engine: "Swift 6.2 · Linux" });
   } finally {

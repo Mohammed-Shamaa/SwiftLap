@@ -9,6 +9,11 @@ type TypeValue = { kind: "type"; name: string };
 type EnumValue = { kind: "enum"; name: string };
 type Binding = { kind: "binding"; get: () => Value; set: (value: Value) => void };
 type Instance = { kind: "instance"; name: string; scope: Scope };
+type NavigationFrame = {
+  stack: string;
+  depth: number;
+  destination?: (dismiss: () => void) => WebView[];
+};
 
 type StyleValue = Primitive | EnumValue;
 export type WebView = {
@@ -26,7 +31,7 @@ export type WebView = {
 };
 
 const stackAliases: Record<string, string> = { LazyVStack: "VStack", LazyHStack: "HStack", Group: "VStack" };
-const primitives = new Set([...Object.keys(stackAliases), "List", "Form", "Section", "Text", "TextField", "SecureField", "Toggle", "Button", "Image", "VStack", "HStack", "ZStack", "ScrollView", "Spacer", "Divider", "Rectangle", "Color", "ToolbarItem"]);
+const primitives = new Set([...Object.keys(stackAliases), "NavigationLink", "List", "Form", "Section", "Text", "TextField", "SecureField", "Toggle", "Button", "Image", "VStack", "HStack", "ZStack", "ScrollView", "Spacer", "Divider", "Rectangle", "Color", "ToolbarItem"]);
 const types = new Set(["Decimal", "Color", "NumberFormatter", "NSDecimalNumber", "Locale", "RoundedRectangle"]);
 const colors: Record<string, string> = {
   white: "#fff", black: "#161421", clear: "transparent", primary: "#242135", gray: "#686779",
@@ -114,6 +119,8 @@ export class SwiftWebRuntime {
   private readonly interpolations = new Map<string, Expression>();
   private readonly activeState = new Set<string>();
   private readonly consoleFunctions = new Map<string, { parameters: string[]; body: Statement[] }>();
+  private readonly navigationPaths = new Map<string, string[]>();
+  private navigationFrame?: NavigationFrame;
   private consoleOutput: string[] = [];
   private budget = 35_000;
 
@@ -461,8 +468,33 @@ export class SwiftWebRuntime {
     throw new Error(`Unsupported Swift array property '${name}'`);
   }
 
+  private navigationPage(stack: string, depth: number, content: () => WebView[]): WebView {
+    const frame: NavigationFrame = { stack, depth };
+    const parent = this.navigationFrame;
+    this.navigationFrame = frame;
+    let page: WebView;
+    try {
+      page = view("Root", content());
+    } finally {
+      this.navigationFrame = parent;
+    }
+    const container = view("navigationDestination", [page]);
+    if (frame.destination && depth < 12) {
+      const dismiss = () => this.navigationPaths.set(stack, (this.navigationPaths.get(stack) ?? []).slice(0, depth));
+      const destination = frame.destination;
+      container.children.push(this.navigationPage(stack, depth + 1, () => destination(dismiss)));
+      container.dismiss = dismiss;
+    } else if ((this.navigationPaths.get(stack)?.length ?? 0) > depth) {
+      this.navigationPaths.set(stack, (this.navigationPaths.get(stack) ?? []).slice(0, depth));
+    }
+    return container;
+  }
+
   private component(name: string, args: EvaluatedArgument[], key: string): Value {
     const { positional, named } = evaluateArgs(args);
+    if (name === "NavigationStack") {
+      return this.navigationPage(key, 0, () => views(call(positional[0] ?? null, [], key + "/stack")));
+    }
     if (name === "ForEach") {
       const collection = positional[0] ?? null;
       let array: Value[] | undefined;
@@ -477,7 +509,7 @@ export class SwiftWebRuntime {
       if (!array || array.length > 256) throw new Error("ForEach supports up to 256 array items or integer range values.");
       return array.flatMap((value, index) => views(call(positional[1] ?? null, [{ value }], `${key}/item${index}`)));
     }
-    const result = view(name === "NavigationStack" ? "Root" : stackAliases[name] ?? name);
+    const result = view(stackAliases[name] ?? name);
     for (const field of ["spacing", "alignment", "placement"]) {
       if (named.has(field)) result.settings.set(field, setting(named.get(field)!));
     }
@@ -495,6 +527,28 @@ export class SwiftWebRuntime {
     else if (name === "Image") {
       if (named.has("systemName")) result.symbol = label(named.get("systemName")!);
       else result.asset = label(positional[0] ?? "");
+    } else if (name === "ScrollView") {
+      const axis = positional[0] ?? null;
+      if (kind(axis, "enum") && axis.name === "horizontal") result.settings.set("axis", "horizontal");
+      const content = positional.find((value) => typeof value === "function") ?? null;
+      result.children = views(call(content, [], key + "/children"));
+    } else if (name === "NavigationLink") {
+      const frame = this.navigationFrame;
+      const destination = named.get("destination") ?? (typeof positional[0] === "string" ? positional[1] : positional[0]);
+      if (!frame || !destination) throw new Error("NavigationLink needs a destination inside a NavigationStack.");
+      const linkLabel = named.get("label") ?? (named.has("destination") && typeof positional[0] === "function" ? positional[0] : undefined);
+      result.children = typeof linkLabel === "function" ? views(call(linkLabel, [], key + "/label"))
+        : [{ ...view("Text"), text: label(positional[0] ?? "Open") }];
+      result.action = () => {
+        if (frame.depth < 12) {
+          const path = this.navigationPaths.get(frame.stack) ?? [];
+          this.navigationPaths.set(frame.stack, [...path.slice(0, frame.depth), key]);
+        }
+      };
+      if (this.navigationPaths.get(frame.stack)?.[frame.depth] === key) {
+        frame.destination = (dismiss) => views(typeof destination === "function"
+          ? call(destination, [], key + "/destination", dismiss) : destination);
+      }
     } else if (name === "Button") {
       const action = named.has("label") ? positional[0] : positional[1];
       result.action = () => { call(action ?? null, [], key + "/action"); };
@@ -516,11 +570,12 @@ export class SwiftWebRuntime {
     if (name === "sheet" || name === "navigationDestination" || name === "alert") {
       const binding = named.get("item") ?? named.get("isPresented") ?? null;
       const dismiss = close(binding);
-      if (!kind(binding, "binding") || !binding.get()) return node;
+      const result = view(name, [node]);
+      if (!kind(binding, "binding") || !binding.get()) return result;
       const content = positional.find((value) => typeof value === "function") ?? null;
       const args = named.has("item") ? [{ value: binding.get() }] : [];
       const child = views(call(content, args, key + "/presentation", dismiss));
-      const result = view(name, [node, ...child]);
+      result.children.push(...child);
       result.dismiss = dismiss;
       if (name === "alert") {
         result.text = label(first);
@@ -562,14 +617,15 @@ export class SwiftWebRuntime {
       case "fontWeight":
       case "disabled":
       case "accessibilityLabel":
+      case "navigationTitle":
+      case "navigationBarBackButtonHidden":
       case "lineLimit":
       case "presentationDragIndicator": field(first); break;
       case "buttonStyle":
       case "ignoresSafeArea":
       case "minimumScaleFactor":
       case "contentShape":
-      case "monospacedDigit":
-      case "navigationBarBackButtonHidden": break;
+      case "monospacedDigit": break;
       default: throw new Error(`Unsupported SwiftUI modifier '.${name}'`);
     }
     return node;

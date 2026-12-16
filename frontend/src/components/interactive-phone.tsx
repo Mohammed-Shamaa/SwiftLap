@@ -1,7 +1,7 @@
 "use client";
 
-import { ChevronRight, Minus, Plus, X } from "lucide-react";
-import { useCallback, useMemo, useState, type CSSProperties } from "react";
+import { ChevronLeft, ChevronRight, Minus, Plus, X } from "lucide-react";
+import { useCallback, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { previewAssets } from "@/lib/preview-assets";
 import type { ProjectFile } from "@/lib/projects";
 import type { SwiftWebRuntime, WebView } from "@/lib/swift-web-runtime";
@@ -69,11 +69,48 @@ function buttonLabel(node: WebView): string | undefined {
   }
 }
 
-function RenderInteractive({ node, assets, perform, afterButton }: {
+function navigationSetting(node: WebView | undefined, key: string): unknown {
+  if (!node) return undefined;
+  const value = node.settings.get(key);
+  return value ?? (node.name === "Root" && node.children.length === 1 ? navigationSetting(node.children[0], key) : undefined);
+}
+
+function NavigationPage({ title, back, showBack, children }: {
+  title?: string; back?: () => void; showBack: boolean; children: ReactNode;
+}) {
+  const start = useRef<{ x: number; y: number } | undefined>(undefined);
+  return <div className="live-navigation-page"
+    onTouchStart={(event) => {
+      if (!back || !showBack || event.touches.length !== 1) return;
+      const touch = event.touches[0];
+      const edge = event.currentTarget.getBoundingClientRect().left;
+      start.current = touch.clientX - edge <= 24 ? { x: touch.clientX, y: touch.clientY } : undefined;
+    }}
+    onTouchCancel={() => { start.current = undefined; }}
+    onTouchEnd={(event) => {
+      const from = start.current;
+      start.current = undefined;
+      const touch = event.changedTouches[0];
+      if (!from || !touch || touch.clientX - from.x < 52 || Math.abs(touch.clientY - from.y) > 34) return;
+      event.stopPropagation();
+      back?.();
+    }}>
+    {(title || (back && showBack)) && <header className="live-nav-bar">
+      {back && showBack && <button type="button" aria-label="Go to previous screen" onClick={back}>
+        <ChevronLeft size={22} aria-hidden="true" /> Back
+      </button>}
+      {title && <strong>{title}</strong>}
+    </header>}
+    {children}
+  </div>;
+}
+
+function RenderInteractive({ node, assets, perform, afterButton, navigationBack }: {
   node: WebView;
   assets: ReadonlyMap<string, Blob>;
   perform: (action: () => void) => void;
   afterButton?: () => void;
+  navigationBack?: () => void;
 }) {
   const style = visualStyle(node);
   const child = (item: WebView, key: number | string, after = afterButton) => (
@@ -101,11 +138,16 @@ function RenderInteractive({ node, assets, perform, afterButton }: {
       type="button" aria-label={buttonLabel(node)} onClick={() => perform(() => { node.action?.(); afterButton?.(); })}>
       {children}
     </button>;
+    case "NavigationLink": return <button className="live-nav-link" style={style} type="button"
+      disabled={node.settings.get("disabled") === true} aria-label={buttonLabel(node)}
+      onClick={() => { if (node.action) perform(node.action); }}>
+      <span>{children}</span><ChevronRight size={18} aria-hidden="true" />
+    </button>;
     case "Spacer": return <span className="live-spacer" style={style} aria-hidden="true" />;
     case "Divider": return <hr className="live-rule" style={style} />;
     case "Color":
     case "Rectangle": return <div className="live-shape" style={style} aria-hidden="true" />;
-    case "ScrollView": return <div className="live-scroll" style={style}>{children}</div>;
+    case "ScrollView": return <div className={node.settings.get("axis") === "horizontal" ? "live-scroll live-scroll-horizontal" : "live-scroll"} style={style}>{children}</div>;
     case "List":
     case "Form": return <div className="live-scroll live-list" style={style}>{children}</div>;
     case "Section": return <section className="live-section" style={style}>
@@ -116,14 +158,32 @@ function RenderInteractive({ node, assets, perform, afterButton }: {
     case "ZStack": return <div className="live-overlay" style={style}>{children}</div>;
     case "ToolbarItem": return <div className="live-toolbar" style={style}>{children}</div>;
     case "Root": return <div className="live-root" style={style}>{children}</div>;
-    case "navigationDestination":
-      return <div className="live-navigation">{node.children.slice(1).map((item, index) => child(item, index))}</div>;
+    case "navigationDestination": {
+      const active = Boolean(node.dismiss);
+      const back = node.dismiss ? () => perform(node.dismiss!) : navigationBack;
+      const destination = node.children[1];
+      const screen = active ? destination : node.children[0];
+      const title = word(navigationSetting(screen, "navigationTitle"));
+      const showBack = navigationSetting(screen, "navigationBarBackButtonHidden") !== true;
+      const underlayTitle = word(navigationSetting(node.children[0], "navigationTitle") ?? node.settings.get("navigationTitle"));
+      return <div className="live-navigation" style={style}>
+        <div className={active ? "live-underlay live-navigation-underlay" : "live-underlay"} inert={active}>
+          <NavigationPage title={underlayTitle} back={navigationBack}
+            showBack={navigationSetting(node.children[0], "navigationBarBackButtonHidden") !== true}>
+            {children[0]}
+          </NavigationPage>
+        </div>
+        {active && (destination?.name === "navigationDestination" ?
+          <RenderInteractive node={destination} assets={assets} perform={perform} navigationBack={back} /> :
+          <NavigationPage title={title} back={back} showBack={showBack}>{children.slice(1)}</NavigationPage>)}
+      </div>;
+    }
     case "sheet": {
       const content = node.children[1];
       const panelStyle = content ? visualStyle(content) : undefined;
       return <div className="live-presentation">
-        <div className="live-underlay" inert>{children[0]}</div>
-        <div className="live-backdrop live-sheet-backdrop" onClick={(event) => {
+        <div className="live-underlay" inert={Boolean(node.dismiss)}>{children[0]}</div>
+        {node.dismiss && <div className="live-backdrop live-sheet-backdrop" onClick={(event) => {
           if (event.currentTarget === event.target && node.dismiss) perform(node.dismiss);
         }}>
           <div className="live-sheet" role="dialog" aria-modal="true" aria-label="Sheet"
@@ -131,19 +191,19 @@ function RenderInteractive({ node, assets, perform, afterButton }: {
             {content?.settings.has("presentationDragIndicator") && <span className="live-sheet-grab" aria-hidden="true" />}
             {children.slice(1)}
           </div>
-        </div>
+        </div>}
       </div>;
     }
     case "alert":
       return <div className="live-presentation">
-        <div className="live-underlay" inert>{children[0]}</div>
-        <div className="live-backdrop">
+        <div className="live-underlay" inert={Boolean(node.dismiss)}>{children[0]}</div>
+        {node.dismiss && <div className="live-backdrop">
           <div className="live-alert" role="alertdialog" aria-modal="true" aria-label={node.text}>
             <strong>{node.text}</strong>
             {node.message?.map((item, index) => child(item, index))}
             <div className="live-alert-actions">{node.children.slice(1).map((item, index) => child(item, index, node.dismiss))}</div>
           </div>
-        </div>
+        </div>}
       </div>;
     default: return <div className="live-stack" style={style}>{children}</div>;
   }

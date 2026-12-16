@@ -24,8 +24,12 @@ export function AiChat({ file, close, open }: { file?: FileContext; close: () =>
   const [error, setError] = useState("");
   const region = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
+  const composer = useRef<HTMLTextAreaElement>(null);
   const request = useRef<AbortController>(null);
   useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => {
+    if (open) composer.current?.focus();
+  }, [open]);
   useEffect(() => {
     if (region.current) region.current.scrollTop = region.current.scrollHeight;
   }, [messages, sending, error]);
@@ -108,7 +112,20 @@ export function AiChat({ file, close, open }: { file?: FileContext; close: () =>
       {sending && <p role="status">Thinking…</p>}
       {error && <p className="ai-error" role="alert">{error}</p>}
     </div>
-    <form onSubmit={send}>
+    <form onSubmit={send} onPaste={(event) => {
+      const items = Array.from(event.clipboardData.items);
+      const images = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith("image/"));
+      for (const item of items) {
+        if (item.kind === "file" && item.type.startsWith("image/")) {
+          const file = item.getAsFile();
+          if (file) images.push(file);
+        }
+      }
+      const image = images.find((file) => supportedImages.has(file.type)) ?? images[0];
+      if (!image) return;
+      event.preventDefault();
+      if (!sending && !reading) void selectImage(image);
+    }}>
       {photo && <div className="ai-attachment">
         {/* eslint-disable-next-line @next/next/no-img-element -- the preview is a local data URL. */}
         <img src={imageUrl(photo)} alt="Attached image preview" />
@@ -119,7 +136,7 @@ export function AiChat({ file, close, open }: { file?: FileContext; close: () =>
           onChange={(event) => setIncludedPath(event.target.checked ? file.path : undefined)} />
         Include {file.path.split("/").at(-1)}{file.source.length > 24_000 ? " (first 24,000 characters)" : ""}
       </label>}
-      <textarea aria-label="Message for SwiftLab AI" dir="auto" placeholder="Ask SwiftLab AI…" maxLength={6000}
+      <textarea ref={composer} aria-label="Message for SwiftLab AI" dir="auto" placeholder="Ask or paste an image…" maxLength={6000}
         value={question} readOnly={sending} onChange={(event) => setQuestion(event.target.value)}
         onKeyDown={(event) => {
           if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return;

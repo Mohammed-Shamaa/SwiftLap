@@ -22,7 +22,11 @@ func parseProjectPreview(_ request: PreviewRequest) -> Preview {
 }
 
 private func translatePreview(entry: PreviewDocument, documents: [PreviewDocument]) -> Preview {
-    let issues = entry.syntaxIssues()
+    var issues: [PreviewDiagnostic] = []
+    for document in [entry] + documents.filter({ $0 !== entry }) {
+        issues.append(contentsOf: document.syntaxIssues(limit: 20 - issues.count))
+        if issues.count >= 20 { break }
+    }
     guard issues.isEmpty else { return Preview(diagnostics: issues) }
 
     let translator = Translator(entry: entry, documents: documents)
@@ -38,11 +42,13 @@ private func translatePreview(entry: PreviewDocument, documents: [PreviewDocumen
 private final class PreviewDocument {
     let path: String?
     let tree: SourceFileSyntax
+    private let source: String
     private let lines: [Substring]
     private let locations: SourceLocationConverter
 
     init(source: String, path: String?) {
         self.path = path
+        self.source = source
         let parsed = Parser.parse(source: source)
         tree = parsed
         lines = source.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
@@ -57,9 +63,20 @@ private final class PreviewDocument {
         return PreviewDiagnostic(message: message, line: location.line, column: column, path: path)
     }
 
-    func syntaxIssues() -> [PreviewDiagnostic] {
-        ParseDiagnosticsGenerator.diagnostics(for: tree).prefix(20).map {
-            diagnostic($0.message, at: $0.position)
+    func syntaxIssues(limit: Int) -> [PreviewDiagnostic] {
+        let utf8 = source.utf8
+        func offset(_ position: AbsolutePosition) -> Int {
+            String(decoding: utf8.prefix(position.utf8Offset), as: UTF8.self).utf16.count
+        }
+        return ParseDiagnosticsGenerator.diagnostics(for: tree).prefix(limit).map {
+            var issue = diagnostic($0.message, at: $0.position)
+            let suggestions = $0.fixIts.map { fix in
+                PreviewFix(message: fix.message.message, edits: fix.edits.map { edit in
+                    PreviewFixEdit(start: offset(edit.range.lowerBound), end: offset(edit.range.upperBound), replacement: edit.replacement)
+                })
+            }
+            issue.suggestions = suggestions.isEmpty ? nil : suggestions
+            return issue
         }
     }
 }

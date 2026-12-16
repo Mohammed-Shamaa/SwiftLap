@@ -36,6 +36,7 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
   const [formError, setFormError] = useState("");
   const [result, setResult] = useState<Preview>();
   const [issues, setIssues] = useState<Diagnostic[]>([]);
+  const [checkedSources, setCheckedSources] = useState(() => new Map<string, string>());
   const [issuePath, setIssuePath] = useState<string>();
   const [state, setState] = useState<RunState>("ready");
   const [revision, setRevision] = useState(0);
@@ -91,6 +92,7 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
       });
       const parsed = parseResponse(await response.json());
       if (controller.signal.aborted) return;
+      setCheckedSources(new Map(files.map(({ path, source }) => [path, source])));
       setIssues(parsed.diagnostics);
       if (parsed.root) {
         setResult(parsed);
@@ -109,6 +111,27 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
       setPanelOpen(true);
     }
   }, [commitEdits]);
+
+  function applySuggestion(issue: Diagnostic, suggestion: NonNullable<Diagnostic["suggestions"]>[number]) {
+    const path = issue.path ?? issuePath;
+    const current = latestProject.current;
+    const source = current.files.find((file) => file.path === path)?.content;
+    if (!path || typeof source !== "string" || source !== checkedSources.get(path)) return;
+    let remaining = source.length;
+    let content = source;
+    for (const { start, end, replacement } of [...suggestion.edits].sort((a, b) => b.start - a.start || b.end - a.end)) {
+      if (start > end || end > remaining) return;
+      content = content.slice(0, start) + replacement + content.slice(end);
+      remaining = start;
+    }
+    const edit = { path, content };
+    const change = (workspace: Project) => ({
+      ...workspace,
+      files: workspace.files.map((file) => file.path === path ? { ...file, content } : file),
+    });
+    update(change, edit);
+    void run(change(current));
+  }
 
   useEffect(() => {
     const startup = window.setTimeout(() => {
@@ -275,7 +298,7 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
         <div className="brand"><div className="brand-icon"><CodeXml size={21} /></div><strong>SwiftLab</strong><span>Studio</span></div>
         <div className="top-actions">
           {accountControls}
-          <span className="saved"><Radio size={13} />{saved}</span>
+          <span className="saved" title={saved === "Saved locally" ? "Stored in this browser on this device." : undefined}><Radio size={13} />{saved}</span>
           <button className="run" type="button"
             onClick={() => void run(project)}
             disabled={busy || state === "running" || typeof entry?.content !== "string"}
@@ -351,10 +374,20 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
               <span className={issues.length ? "issue-count has-error" : "issue-count"}>{issues.length}</span>
             </button>
             {panelOpen && <div className="problem-list" aria-live="polite">
-              {issues.length === 0 ? <span>No problems reported.</span> : issues.map((issue, index) =>
-                <button type="button" key={index} onClick={() => goToIssue(issue)}>
-                  <CircleAlert size={14} /><span>{issue.message} <small>{issue.path && issue.path !== project.entry ? issue.path + " " : ""}[{issue.line}:{issue.column}]</small></span>
-                </button>)}
+              {issues.length === 0 ? <span>No problems reported.</span> : issues.map((issue, index) => {
+                const path = issue.path ?? issuePath;
+                const source = project.files.find((file) => file.path === path)?.content;
+                const current = path && typeof source === "string" && checkedSources.get(path) === source;
+                return <div key={index}>
+                  <button type="button" onClick={() => goToIssue(issue)}>
+                    <CircleAlert size={14} /><span>{issue.message} <small>{issue.path && issue.path !== project.entry ? issue.path + " " : ""}[{issue.line}:{issue.column}]</small></span>
+                  </button>
+                  {issue.suggestions?.map((suggestion, index) => <button className="problem-suggestion" key={index}
+                    type="button" disabled={!current || !suggestion.edits.length} onClick={() => applySuggestion(issue, suggestion)}>
+                    Apply fix · {suggestion.message}
+                  </button>)}
+                </div>;
+              })}
             </div>}
           </div>
         </section>

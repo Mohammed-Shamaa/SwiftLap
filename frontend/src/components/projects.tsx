@@ -39,12 +39,13 @@ function drafts(id: string): DraftEdit[] {
 }
 
 export default function Projects({ storage = localStorageAdapter, accountId, AccountControls }: {
-  storage?: typeof localStorageAdapter;
+  storage?: typeof localStorageAdapter & { isLocal?: (id: string) => boolean };
   accountId?: string;
   AccountControls?: (props: { flush: () => Promise<boolean> | undefined }) => ReactNode;
 }) {
   const selectionKey = accountId ? activeKey + ":" + accountId : activeKey;
-  const savedLabel = accountId ? "Saved to account" : "Saved locally";
+  const savedLabel = useCallback((id: string) =>
+    accountId && !storage.isLocal?.(id) ? "Saved to account" : "Saved locally", [accountId, storage]);
   const [project, setProject] = useState<Project>();
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [saved, setSaved] = useState<Saved>("Saving…");
@@ -63,7 +64,7 @@ export default function Projects({ storage = localStorageAdapter, accountId, Acc
       } catch {
         // IndexedDB has the saved copy.
       }
-      setSaved(savedLabel);
+      setSaved(savedLabel(updated.id));
       setError("");
       return true;
     }, (failure: unknown) => {
@@ -91,7 +92,7 @@ export default function Projects({ storage = localStorageAdapter, accountId, Acc
         const library = await storage.list();
         const current = library.find((item) => item.id === storedValue(selectionKey)) ?? library[0];
         const existing = current && await storage.load(current.id);
-        const recovered = new Map<string, string>(existing && !accountId ? drafts(existing.id).map((edit) => [edit.path, edit.content]) : []);
+        const recovered = new Map<string, string>(existing && savedLabel(existing.id) === "Saved locally" ? drafts(existing.id).map((edit) => [edit.path, edit.content]) : []);
         const restored = existing ? {
           ...existing,
           files: existing.files.map((file) => {
@@ -104,7 +105,7 @@ export default function Projects({ storage = localStorageAdapter, accountId, Acc
         setProject(restored);
         setProjects(existing ? library : [...library, restored]);
         rememberProject(selectionKey, restored.id);
-        if (existing && recovered.size === 0) setSaved(savedLabel);
+        if (existing && recovered.size === 0) setSaved(savedLabel(restored.id));
         else void persist(restored);
       } catch {
         if (disposed) return;
@@ -137,7 +138,7 @@ export default function Projects({ storage = localStorageAdapter, accountId, Acc
     if (!active.current) return;
     const updated = change(active.current);
     if (updated === active.current) return;
-    if (edit && !accountId) {
+    if (edit && savedLabel(updated.id) === "Saved locally") {
       try {
         localStorage.setItem(draftPrefix + updated.id, JSON.stringify([
           ...drafts(updated.id).filter((draft) => draft.path !== edit.path), edit,
@@ -170,7 +171,7 @@ export default function Projects({ storage = localStorageAdapter, accountId, Acc
         setSaved("Saving…");
         await persist(next);
       } else {
-        setSaved(savedLabel);
+        setSaved(savedLabel(next.id));
       }
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "This project could not be opened.");

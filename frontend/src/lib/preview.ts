@@ -56,6 +56,12 @@ const view: z.ZodType<ViewNode> = z.lazy(() => z.union([
 const diagnostic = z.strictObject({
   message: z.string(), line: z.number().int().positive(), column: z.number().int().positive(),
   path: z.string().optional(),
+  suggestions: z.array(z.strictObject({
+    message: z.string(),
+    edits: z.array(z.strictObject({
+      start: z.number().int().nonnegative(), end: z.number().int().nonnegative(), replacement: z.string(),
+    })),
+  })).optional(),
 });
 
 const response = z.strictObject({

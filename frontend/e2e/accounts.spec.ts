@@ -1,9 +1,11 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import { randomUUID } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 
 test.skip(!process.env.SWIFTLAB_TEST_ACCOUNTS, "Requires an isolated database and configured account service.");
 
-test("registers with email, saves privately, signs out, and signs back in", async ({ page, playwright, baseURL }) => {
+test("registers with email, saves privately, signs out, and signs back in", async ({ page, playwright, baseURL }, testInfo) => {
   if (!baseURL) throw new Error("Missing test base URL");
   const origin = new URL(baseURL).origin;
   const email = `swiftlab-${randomUUID()}@example.com`;
@@ -46,6 +48,17 @@ test("registers with email, saves privately, signs out, and signs back in", asyn
   await expect(page.getByText("Saved to account")).toBeVisible();
   const reopened = await page.request.get("/api/account/projects/" + project.id);
   expect(reopened.ok()).toBe(true);
+
+  const folder = testInfo.outputPath("LargeProject");
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, "ContentView.swift"), 'struct ContentView: View { var body: some View { Text("Local project") } }');
+  await writeFile(join(folder, "asset.bin"), Buffer.alloc(3 * 1024 * 1024));
+  await page.locator('input[type="file"]').setInputFiles(folder);
+  await expect(page.getByText("Saved locally")).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("combobox", { name: "Open saved project" }).locator("option:checked")).toHaveText("LargeProject");
+  await expect(page.getByText("Saved locally")).toBeVisible();
+  expect((await (await page.request.get("/api/account/projects")).json()).map((item: { name: string }) => item.name)).toEqual(["Playground"]);
 });
 
 test("starts Google OAuth with the configured callback", async ({ playwright, baseURL }) => {

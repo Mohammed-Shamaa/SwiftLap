@@ -1,11 +1,14 @@
 import type { Project, ProjectSummary } from "./projects";
 
 const databaseName = "swiftlab-studio";
-let databasePromise: Promise<IDBDatabase> | undefined;
+const databases = new Map<string, Promise<IDBDatabase>>();
 
-function database() {
-  databasePromise ??= new Promise<IDBDatabase>((resolve, reject) => {
-    const open = indexedDB.open(databaseName, 1);
+function database(accountId?: string) {
+  const name = accountId ? databaseName + ":account:" + accountId : databaseName;
+  const existing = databases.get(name);
+  if (existing) return existing;
+  const connection = new Promise<IDBDatabase>((resolve, reject) => {
+    const open = indexedDB.open(name, 1);
     open.onupgradeneeded = () => {
       open.result.createObjectStore("summaries", { keyPath: "id" });
       open.result.createObjectStore("files");
@@ -14,16 +17,17 @@ function database() {
       const db = open.result;
       db.onversionchange = () => {
         db.close();
-        databasePromise = undefined;
+        databases.delete(name);
       };
       resolve(db);
     };
     open.onerror = () => reject(open.error);
   }).catch((error) => {
-    databasePromise = undefined;
+    databases.delete(name);
     throw error;
   });
-  return databasePromise;
+  databases.set(name, connection);
+  return connection;
 }
 
 function read<T>(request: IDBRequest<T>) {
@@ -33,13 +37,13 @@ function read<T>(request: IDBRequest<T>) {
   });
 }
 
-export async function listProjects(): Promise<ProjectSummary[]> {
-  const db = await database();
+export async function listProjects(accountId?: string): Promise<ProjectSummary[]> {
+  const db = await database(accountId);
   return read(db.transaction("summaries").objectStore("summaries").getAll());
 }
 
-export async function loadProject(id: string): Promise<Project | undefined> {
-  const db = await database();
+export async function loadProject(id: string, accountId?: string): Promise<Project | undefined> {
+  const db = await database(accountId);
   const transaction = db.transaction(["summaries", "files"]);
   const [summary, files] = await Promise.all([
     read(transaction.objectStore("summaries").get(id)),
@@ -48,8 +52,8 @@ export async function loadProject(id: string): Promise<Project | undefined> {
   if (summary && files) return { ...summary, files };
 }
 
-export async function saveProject(project: Project) {
-  const db = await database();
+export async function saveProject(project: Project, accountId?: string) {
+  const db = await database(accountId);
   const transaction = db.transaction(["summaries", "files"], "readwrite");
   const { files, ...summary } = project;
   const done = new Promise<void>((resolve, reject) => {

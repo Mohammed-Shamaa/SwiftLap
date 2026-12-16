@@ -3,6 +3,18 @@ struct PreviewDiagnostic: Codable, Error {
     let line: Int
     let column: Int
     var path: String?
+    var suggestions: [PreviewFix]?
+}
+
+struct PreviewFix: Codable {
+    let message: String
+    let edits: [PreviewFixEdit]
+}
+
+struct PreviewFixEdit: Codable {
+    let start: Int
+    let end: Int
+    let replacement: String
 }
 
 struct PreviewSource: Decodable {

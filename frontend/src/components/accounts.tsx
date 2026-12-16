@@ -69,7 +69,8 @@ export default function Accounts() {
   const [refresh, setRefresh] = useState(0);
   const [googleFailed, setGoogleFailed] = useState(false);
   const user = session.data?.user;
-  const storage = useMemo(() => user?.id ? createCloudStorage() : undefined, [user?.id]);
+  const userId = user?.id;
+  const storage = useMemo(() => userId ? createCloudStorage(userId) : undefined, [userId]);
   useEffect(() => {
     void fetch("/api/account/capabilities").then((response) => response.json()).then(setCapabilities).catch(() => {
       setCapabilities({ enabled: false, google: false });

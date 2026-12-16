@@ -57,6 +57,7 @@ button:disabled { cursor: wait; opacity: .7; }
 .problem-list { max-height: 152px; min-height: 65px; overflow: auto; padding: 3px 17px 12px; color: var(--muted); font-size: 13px; }
 .problem-list button { display: flex; gap: 7px; text-align: left; padding: 5px 0; color: #ffbac6; }
 .problem-list svg { flex-shrink: 0; margin-top: 2px; }
+.problem-list .problem-suggestion { color: var(--accent); margin-inline-start: 21px; }
 .workspace-divider { display: grid; place-items: center; background: #191a24; cursor: col-resize; touch-action: none; user-select: none; }
 .workspace-divider::after { content: ""; width: 2px; height: 44px; border-radius: 2px; background: #58536c; }
 .workspace-divider:is(:hover, :focus-visible, :active)::after { background: var(--accent); }

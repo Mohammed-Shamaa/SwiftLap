@@ -80,6 +80,17 @@ test("opens a multi-file project, previews its nested view, and reopens it after
   expect((await download).suggestedFilename()).toBe("Imported.zip");
 });
 
+test("applies a Swift syntax fix and reruns the preview", async ({ page }) => {
+  await page.goto("/");
+  const code = page.getByRole("textbox", { name: /ContentView.swift/ });
+  await code.focus();
+  await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.insertText('struct ContentView: View { var body: some View { Text("Café") }');
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await page.getByRole("button", { name: /Apply fix/ }).click();
+  await expect(page.getByRole("region", { name: "Phone preview" }).getByText("Café", { exact: true })).toBeVisible();
+});
+
 test("resizes the editor and phone using the divider", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto("/");

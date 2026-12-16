@@ -95,7 +95,7 @@ test("applies a Swift syntax fix and reruns the preview", async ({ page }) => {
   await expect(page.getByRole("region", { name: "Phone preview" }).getByText("Café", { exact: true })).toBeVisible();
 });
 
-test("resizes the editor and phone using the divider", async ({ page }) => {
+test("resizes the file explorer and phone using their dividers", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto("/");
   await expect(page.locator(".monaco-editor")).toBeVisible();
@@ -116,6 +116,25 @@ test("resizes the editor and phone using the divider", async ({ page }) => {
   await expect.poll(async () => (await preview.boundingBox())!.width).toBeLessThan(expanded - 25);
   await divider.dblclick();
   await expect.poll(async () => (await preview.boundingBox())!.width).toBeCloseTo(initial, 0);
+
+  const explorer = page.getByRole("complementary", { name: "File explorer" });
+  const explorerDivider = page.getByRole("separator", { name: "Resize file explorer" });
+  const explorerInitial = (await explorer.boundingBox())!.width;
+  const handle = (await explorerDivider.boundingBox())!;
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + 80);
+  await page.mouse.down();
+  await page.mouse.move(handle.x + 130, handle.y + 80, { steps: 10 });
+  await page.mouse.up();
+  await expect.poll(async () => (await explorer.boundingBox())!.width).toBeGreaterThan(explorerInitial + 120);
+  await expect.poll(async () => (await preview.boundingBox())!.width).toBeCloseTo(initial, 0);
+  const explorerExpanded = (await explorer.boundingBox())!.width;
+  await explorerDivider.press("ArrowLeft");
+  await expect.poll(async () => (await explorer.boundingBox())!.width).toBeLessThan(explorerExpanded - 25);
+  await explorerDivider.dblclick();
+  await expect.poll(async () => (await explorer.boundingBox())!.width).toBeCloseTo(explorerInitial, 0);
+  await page.setViewportSize({ width: 680, height: 860 });
+  await expect(explorerDivider).toBeHidden();
+  await expect(explorer).toBeVisible();
 });
 
 test("creates a named project and adds and renames a file in a nested folder", async ({ page }) => {

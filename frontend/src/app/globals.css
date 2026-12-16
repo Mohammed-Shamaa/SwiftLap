@@ -35,7 +35,13 @@ button:disabled { cursor: wait; opacity: .7; }
 .saved { color: var(--muted); font-size: 12px; }
 .run { background: #c8b9ff; color: #241748; padding: 8px 15px; border-radius: 7px; font-weight: 700; font-size: 13px; }
 .run:hover:enabled { background: #dbd1ff; }
-.workspace { --explorer-width: 194px; flex: 1; display: grid; grid-template-columns: var(--explorer-width) minmax(280px, 1fr) 10px clamp(250px, var(--preview-width, 38%), calc(100% - var(--explorer-width) - 290px)); }
+.workspace {
+  --explorer-default-width: 194px;
+  --explorer-width: clamp(140px, var(--explorer-requested-width, var(--explorer-default-width)), calc(100% - 550px));
+  flex: 1;
+  display: grid;
+  grid-template-columns: var(--explorer-width) 10px minmax(280px, 1fr) 10px clamp(250px, var(--preview-width, 38%), calc(100% - var(--explorer-width) - 300px));
+}
 .explorer { background: #161720; border-right: 1px solid var(--border); padding: 18px 10px; }
 .explorer h2 { margin: 0 0 22px 10px; color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
 .folder, .file { display: flex; align-items: center; gap: 8px; padding: 8px 10px; font-size: 13px; }
@@ -128,7 +134,7 @@ button:disabled { cursor: wait; opacity: .7; }
 .file-toolbar > button { white-space: nowrap; }
 .preview-entry { text-align: center; color: var(--muted); font-size: 11px; padding: 0 10px 8px; overflow-wrap: anywhere; }
 @media (max-width: 930px) {
-  .workspace { --explorer-width: 158px; }
+  .workspace { --explorer-default-width: 158px; }
   .explorer { padding-inline: 6px; }
   .file { padding-left: 11px; }
 }

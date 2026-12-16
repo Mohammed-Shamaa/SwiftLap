@@ -15,6 +15,41 @@ loader.config({ paths: { vs: `/monaco/${dependencies["monaco-editor"]}/vs` } });
 
 type RunState = "ready" | "running" | "success" | "error";
 
+function WorkspaceDivider({ label, panelId, side, resize, reset }: {
+  label: string;
+  panelId: string;
+  side: "left" | "right";
+  resize: (width: number) => void;
+  reset: () => void;
+}) {
+  const drag = useRef({ x: 0, width: 0 });
+  const direction = side === "left" ? 1 : -1;
+  const panelWidth = (element: HTMLElement) => (
+    side === "left" ? element.previousElementSibling : element.nextElementSibling
+  )?.getBoundingClientRect().width ?? 0;
+
+  return <div className="workspace-divider" role="separator" tabIndex={0} aria-label={label}
+    aria-orientation="vertical" aria-controls={panelId}
+    onPointerDown={(event) => {
+      if (event.button !== 0) return;
+      const handle = event.currentTarget;
+      drag.current = { x: event.clientX, width: panelWidth(handle) };
+      handle.focus();
+      handle.setPointerCapture(event.pointerId);
+    }}
+    onPointerMove={(event) => {
+      if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+      resize(drag.current.width + direction * (event.clientX - drag.current.x));
+    }}
+    onKeyDown={(event) => {
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      event.preventDefault();
+      resize(panelWidth(event.currentTarget) + direction * (event.key === "ArrowRight" ? 32 : -32));
+    }}
+    onDoubleClick={reset}
+  />;
+}
+
 export default function ProjectStudio({ project, projects, busy, saved, workspaceError, update, commitEdits, accountControls, open, create, importProject }: {
   project: Project;
   projects: ProjectSummary[];
@@ -41,9 +76,9 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
   const [state, setState] = useState<RunState>("ready");
   const [revision, setRevision] = useState(0);
   const [compact, setCompact] = useState(false);
+  const [explorerWidth, setExplorerWidth] = useState<number>();
   const [previewWidth, setPreviewWidth] = useState(38);
   const workspaceRef = useRef<HTMLElement>(null);
-  const dragOffset = useRef(0);
   const [panelOpen, setPanelOpen] = useState(true);
   const instance = useRef<editor.IStandaloneCodeEditor>(null);
   const monaco = useRef<Parameters<OnMount>[1]>(null);
@@ -58,12 +93,8 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
   const tree = useMemo(() => fileTree(project.files), [project.files]);
 
   function resizePreview(width: number) {
-    const workspace = workspaceRef.current;
-    if (!workspace) return;
-    const total = workspace.clientWidth;
-    const explorerWidth = workspace.firstElementChild?.getBoundingClientRect().width ?? 0;
-    const maximum = total - explorerWidth - 280 - 10;
-    setPreviewWidth(100 * Math.max(250, Math.min(maximum, width)) / total);
+    const total = workspaceRef.current?.clientWidth;
+    if (total) setPreviewWidth(100 * width / total);
   }
 
   const run = useCallback(async (workspace: Project) => {
@@ -305,8 +336,11 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
             title="Run preview (Ctrl or Cmd + Enter)"><Play size={14} fill="currentColor" /> Run</button>
         </div>
       </header>
-      <main ref={workspaceRef} className="workspace" style={{ "--preview-width": `${previewWidth}%` } as CSSProperties}>
-        <aside className="explorer" aria-label="File explorer">
+      <main ref={workspaceRef} className="workspace" style={{
+        "--explorer-requested-width": explorerWidth === undefined ? undefined : `${explorerWidth}px`,
+        "--preview-width": `${previewWidth}%`,
+      } as CSSProperties}>
+        <aside id="file-explorer" className="explorer" aria-label="File explorer">
           <h2>Explorer</h2>
           <div className="project-actions">
             <button type="button" disabled={busy} onClick={() => showForm("project")}><Plus size={14} /> New Project</button>
@@ -344,6 +378,8 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
           </form>}
           <div className="tree-scroll"><ProjectFileTree nodes={tree} active={activePath} entry={project.entry} select={openFile} /></div>
         </aside>
+        <WorkspaceDivider label="Resize file explorer" panelId="file-explorer" side="left"
+          resize={setExplorerWidth} reset={() => setExplorerWidth(undefined)} />
         <section className="editor-pane" aria-label="Swift code editor">
           <div className="tabs">{tabs.map((path) =>
             <div key={path} className={path === activePath ? "tab active-tab" : "tab"} title={path}>
@@ -391,28 +427,8 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
             </div>}
           </div>
         </section>
-        <div className="workspace-divider" role="separator" tabIndex={0} aria-label="Resize phone preview"
-          aria-orientation="vertical" aria-controls="phone-preview" aria-valuenow={Math.round(previewWidth)}
-          onPointerDown={(event) => {
-            if (event.button !== 0) return;
-            const bounds = event.currentTarget.getBoundingClientRect();
-            dragOffset.current = event.clientX - bounds.right;
-            event.currentTarget.focus();
-            event.currentTarget.setPointerCapture(event.pointerId);
-          }}
-          onPointerMove={(event) => {
-            if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
-            const bounds = workspaceRef.current?.getBoundingClientRect();
-            if (bounds) resizePreview(bounds.right - event.clientX + dragOffset.current);
-          }}
-          onKeyDown={(event) => {
-            if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-            event.preventDefault();
-            const preview = event.currentTarget.nextElementSibling;
-            if (preview) resizePreview(preview.getBoundingClientRect().width + (event.key === "ArrowLeft" ? 32 : -32));
-          }}
-          onDoubleClick={() => setPreviewWidth(38)}
-        />
+        <WorkspaceDivider label="Resize phone preview" panelId="phone-preview" side="right"
+          resize={resizePreview} reset={() => setPreviewWidth(38)} />
         <section id="phone-preview" className="preview-pane" aria-label="Phone preview">
           <div className="preview-header">
             <h2><Smartphone size={16} /> Preview</h2>

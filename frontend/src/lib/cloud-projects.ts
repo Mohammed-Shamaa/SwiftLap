@@ -2,7 +2,7 @@ import { strFromU8, strToU8 } from "fflate";
 import { maxCloudBytes, type cloudPayload } from "./cloud-project-format";
 import type { Project, ProjectSummary } from "./projects";
 import type { z } from "zod";
-import { listProjects, loadProject, saveProject } from "./project-storage";
+import { deleteProject, listProjects, loadProject, saveProject } from "./project-storage";
 
 type Payload = z.infer<typeof cloudPayload>;
 type CloudSummary = ProjectSummary & { revision: number };
@@ -63,35 +63,77 @@ export function createCloudStorage(accountId?: string) {
       }));
       revisions.set(project.id, response.revision);
     },
+    async remove(id: string) {
+      const response = await fetch(endpoint + "/" + id, { method: "DELETE" });
+      if (!response.ok) await result(response);
+    },
   };
   const localIds = new Set<string>();
+  const latest = new Map<string, Project>();
+  const writeLocal = (project: Project, pending: boolean) => saveProject({
+    ...project, cloudRevision: revisions.get(project.id), cloudPending: pending,
+  }, accountId);
   return {
     async list() {
       const local = accountId ? await listProjects(accountId).catch(() => []) : [];
-      local.forEach(({ id }) => localIds.add(id));
+      local.forEach(({ id, cloudPending }) => { if (cloudPending !== false) localIds.add(id); });
       const remote = await cloud.list().catch((error: unknown) => {
         if (!local.length) throw error;
         return [];
       });
-      return [...remote.filter(({ id }) => !localIds.has(id)), ...local];
+      return [...remote.filter(({ id }) => !local.some((item) => item.id === id)), ...local];
     },
     isLocal(id: string) {
       return localIds.has(id);
     },
     async load(id: string) {
-      return localIds.has(id) ? loadProject(id, accountId) : cloud.load(id);
+      const cached = accountId ? await loadProject(id, accountId).catch(() => undefined) : undefined;
+      if (cached && cached.cloudPending !== false) {
+        if (cached.cloudRevision !== undefined) revisions.set(id, cached.cloudRevision);
+        localIds.add(id);
+        latest.set(id, cached);
+        return cached;
+      }
+      try {
+        const project = await cloud.load(id);
+        if (accountId) await writeLocal(project, false).catch(() => {});
+        return project;
+      } catch (error) {
+        if (cached) {
+          if (cached.cloudRevision !== undefined) revisions.set(id, cached.cloudRevision);
+          return cached;
+        }
+        throw error;
+      }
     },
     async save(project: Project) {
-      if (!localIds.has(project.id)) {
-        try {
-          await cloud.save(project);
-          return;
-        } catch (error) {
-          if (!accountId || !(error instanceof CloudSizeError)) throw error;
-        }
+      if (!accountId) return cloud.save(project);
+      if (!latest.has(project.id)) {
+        await this.saveLocal(project).catch(() => {});
       }
-      await saveProject(project, accountId);
+      try {
+        await cloud.save(project);
+      } catch (error) {
+        if (latest.get(project.id) === project) await writeLocal(project, true);
+        if (!localIds.has(project.id)) throw error;
+        return;
+      }
+      const current = latest.get(project.id);
+      if (current) {
+        await writeLocal(current, current !== project);
+        if (latest.get(project.id) === project) localIds.delete(project.id);
+      }
+    },
+    async saveLocal(project: Project) {
+      latest.set(project.id, project);
       localIds.add(project.id);
+      await writeLocal(project, true);
+    },
+    async remove(id: string) {
+      if (accountId) await cloud.remove(id);
+      await deleteProject(id, accountId);
+      localIds.delete(id);
+      latest.delete(id);
     },
   };
 }

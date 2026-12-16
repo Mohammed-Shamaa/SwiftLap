@@ -1,7 +1,7 @@
 "use client";
 
 import Editor, { loader, type OnMount } from "@monaco-editor/react";
-import { BatteryFull, Braces, ChevronDown, CircleAlert, CodeXml, Download, FilePlus2, FolderOpen, Play, Plus, Radio, Signal, Smartphone, Wifi, X } from "lucide-react";
+import { BatteryFull, Braces, ChevronDown, CircleAlert, CodeXml, Download, FilePlus2, FolderOpen, List, Play, Plus, Radio, Signal, Smartphone, Wifi, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import type { editor } from "monaco-editor";
 import { dependencies } from "../../package.json";
@@ -52,7 +52,7 @@ function WorkspaceDivider({ label, panelId, side, resize, reset }: {
   />;
 }
 
-export default function ProjectStudio({ project, projects, busy, saved, workspaceError, update, commitEdits, accountControls, open, create, importProject }: {
+export default function ProjectStudio({ project, projects, busy, saved, workspaceError, update, commitEdits, accountControls, onProjects, open, create, importProject }: {
   project: Project;
   projects: ProjectSummary[];
   busy: boolean;
@@ -61,6 +61,7 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
   update: (change: (current: Project) => Project, edit?: DraftEdit) => void;
   commitEdits: () => Promise<boolean> | undefined;
   accountControls?: ReactNode;
+  onProjects: () => void;
   open: (id: string) => void;
   create: (name: string) => void;
   importProject: (files: File[]) => void;
@@ -394,6 +395,7 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
       <header className="topbar">
         <div className="brand"><div className="brand-icon"><CodeXml size={21} /></div><strong>SwiftLab</strong><span>Studio</span></div>
         <div className="top-actions">
+          <button type="button" className="projects-home" onClick={onProjects}><List size={15} /> Projects</button>
           {accountControls}
           <span className="saved" title={saved === "Saved locally" ? "Stored in this browser on this device." : undefined}><Radio size={13} />{saved}</span>
           <button className="run" type="button"

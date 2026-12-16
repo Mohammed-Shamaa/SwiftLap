@@ -65,3 +65,16 @@ export async function saveProject(project: Project, accountId?: string) {
   transaction.objectStore("files").put(files, summary.id);
   await done;
 }
+
+export async function deleteProject(id: string, accountId?: string) {
+  const db = await database(accountId);
+  const transaction = db.transaction(["summaries", "files"], "readwrite");
+  const done = new Promise<void>((resolve, reject) => {
+    transaction.oncomplete = () => resolve();
+    transaction.onabort = () => reject(transaction.error);
+    transaction.onerror = () => reject(transaction.error);
+  });
+  transaction.objectStore("summaries").delete(id);
+  transaction.objectStore("files").delete(id);
+  await done;
+}

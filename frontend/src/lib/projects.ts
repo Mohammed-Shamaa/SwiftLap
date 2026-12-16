@@ -3,7 +3,7 @@ import { initialSource, swiftLabAppSource } from "./sample";
 import { xcodeProject } from "./xcode-project";
 
 export type ProjectFile = { path: string; content: string | Blob };
-export type ProjectSummary = { id: string; name: string; entry: string | null };
+export type ProjectSummary = { id: string; name: string; entry: string | null; cloudRevision?: number; cloudPending?: boolean };
 export type Project = ProjectSummary & { files: ProjectFile[] };
 
 const maxFiles = 3_000;

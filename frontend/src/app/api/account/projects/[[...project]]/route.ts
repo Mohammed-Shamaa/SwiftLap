@@ -36,6 +36,10 @@ async function handle(request: Request, context: Context) {
     if (request.headers.get("origin") !== new URL(process.env.BETTER_AUTH_URL!).origin) {
       return reply({ message: "Invalid project request origin." }, 403);
     }
+    if (request.method === "DELETE") {
+      await pool.query("DELETE FROM swiftlab_project WHERE owner_id = $1 AND id = $2", [owner, id.data]);
+      return reply({ deleted: true });
+    }
     if (!request.body || !request.headers.get("content-type")?.startsWith("application/json")) {
       return reply({ message: "Expected a JSON project." }, 415);
     }
@@ -83,4 +87,4 @@ async function handle(request: Request, context: Context) {
   }
 }
 
-export { handle as GET, handle as PUT };
+export { handle as GET, handle as PUT, handle as DELETE };

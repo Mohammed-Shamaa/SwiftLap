@@ -41,9 +41,18 @@ struct ContentView: View {
 test("opens a multi-file project, previews its nested view, and reopens it after reload", async ({ page }, testInfo) => {
   const folder = testInfo.outputPath("Imported");
   await mkdir(join(folder, "Views"), { recursive: true });
+  const sections = Array.from({ length: 12 }, (_, index) => `Section${index}`);
+  await Promise.all(sections.map(async (section) => {
+    const directory = join(folder, "Views", section);
+    await mkdir(directory, { recursive: true });
+    await Promise.all(Array.from({ length: 10 }, (_, index) => {
+      const name = `${section}Row${index}`;
+      return writeFile(join(directory, name + ".swift"), `struct ${name}: View { var body: some View { Text("${name}") } }`);
+    }));
+  }));
   await Promise.all([
     writeFile(join(folder, "ContentView.swift"), "struct ContentView: View { var body: some View { Detail() } }"),
-    writeFile(join(folder, "Views", "Detail.swift"), 'struct Detail: View { var body: some View { Text("Imported detail") } }'),
+    writeFile(join(folder, "Views", "Detail.swift"), 'struct Detail: View { var body: some View { VStack { Text("Imported detail"); Section11Row9() } } }'),
   ]);
   await page.goto("/");
   const explorer = page.getByRole("complementary", { name: "File explorer" });
@@ -54,6 +63,7 @@ test("opens a multi-file project, previews its nested view, and reopens it after
   await expect(projectPicker.locator("option:checked")).toHaveText("Imported");
   const preview = page.getByRole("region", { name: "Phone preview" });
   await expect(preview.getByText("Imported detail", { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(preview.getByText("Section11Row9", { exact: true })).toBeVisible();
   await explorer.getByRole("button", { name: "Detail.swift" }).click();
   const editor = page.getByRole("textbox", { name: "Views/Detail.swift" });
   await editor.focus();
@@ -68,6 +78,29 @@ test("opens a multi-file project, previews its nested view, and reopens it after
   const download = page.waitForEvent("download");
   await explorer.getByRole("button", { name: "Download project ZIP" }).click();
   expect((await download).suggestedFilename()).toBe("Imported.zip");
+});
+
+test("resizes the editor and phone using the divider", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto("/");
+  await expect(page.locator(".monaco-editor")).toBeVisible();
+  const divider = page.getByRole("separator", { name: "Resize phone preview" });
+  const preview = page.getByRole("region", { name: "Phone preview" });
+  const phone = preview.locator(".phone");
+  const position = await divider.boundingBox();
+  if (!position) throw new Error("Preview divider is missing");
+  const initial = (await preview.boundingBox())!.width;
+  expect((await phone.boundingBox())!.width).toBeGreaterThan(282);
+  await page.mouse.move(position.x + position.width / 2, position.y + 80);
+  await page.mouse.down();
+  await page.mouse.move(position.x - 100, position.y + 80, { steps: 10 });
+  await page.mouse.up();
+  await expect.poll(async () => (await preview.boundingBox())!.width).toBeGreaterThan(initial + 90);
+  const expanded = (await preview.boundingBox())!.width;
+  await divider.press("ArrowRight");
+  await expect.poll(async () => (await preview.boundingBox())!.width).toBeLessThan(expanded - 25);
+  await divider.dblclick();
+  await expect.poll(async () => (await preview.boundingBox())!.width).toBeCloseTo(initial, 0);
 });
 
 test("creates a named project and adds and renames a file in a nested folder", async ({ page }) => {

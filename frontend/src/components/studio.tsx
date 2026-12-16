@@ -2,7 +2,7 @@
 
 import Editor, { loader, type OnMount } from "@monaco-editor/react";
 import { BatteryFull, Braces, ChevronDown, CircleAlert, CodeXml, Download, FilePlus2, FolderOpen, Play, Plus, Radio, Signal, Smartphone, Wifi, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import type { editor } from "monaco-editor";
 import { dependencies } from "../../package.json";
 import { MAX_PROJECT_PREVIEW_BYTES, MAX_PROJECT_PREVIEW_FILES, parseResponse, type Diagnostic, type Preview } from "@/lib/preview";
@@ -40,6 +40,9 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
   const [state, setState] = useState<RunState>("ready");
   const [revision, setRevision] = useState(0);
   const [compact, setCompact] = useState(false);
+  const [previewWidth, setPreviewWidth] = useState(38);
+  const workspaceRef = useRef<HTMLElement>(null);
+  const dragOffset = useRef(0);
   const [panelOpen, setPanelOpen] = useState(true);
   const instance = useRef<editor.IStandaloneCodeEditor>(null);
   const monaco = useRef<Parameters<OnMount>[1]>(null);
@@ -52,6 +55,15 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
   const latestProject = useRef(project);
   const initialProject = useRef(project);
   const tree = useMemo(() => fileTree(project.files), [project.files]);
+
+  function resizePreview(width: number) {
+    const workspace = workspaceRef.current;
+    if (!workspace) return;
+    const total = workspace.clientWidth;
+    const explorerWidth = workspace.firstElementChild?.getBoundingClientRect().width ?? 0;
+    const maximum = total - explorerWidth - 280 - 10;
+    setPreviewWidth(100 * Math.max(250, Math.min(maximum, width)) / total);
+  }
 
   const run = useCallback(async (workspace: Project) => {
     if (!workspace.entry) return;
@@ -270,7 +282,7 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
             title="Run preview (Ctrl or Cmd + Enter)"><Play size={14} fill="currentColor" /> Run</button>
         </div>
       </header>
-      <main className="workspace">
+      <main ref={workspaceRef} className="workspace" style={{ "--preview-width": `${previewWidth}%` } as CSSProperties}>
         <aside className="explorer" aria-label="File explorer">
           <h2>Explorer</h2>
           <div className="project-actions">
@@ -346,7 +358,29 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
             </div>}
           </div>
         </section>
-        <section className="preview-pane" aria-label="Phone preview">
+        <div className="workspace-divider" role="separator" tabIndex={0} aria-label="Resize phone preview"
+          aria-orientation="vertical" aria-controls="phone-preview" aria-valuenow={Math.round(previewWidth)}
+          onPointerDown={(event) => {
+            if (event.button !== 0) return;
+            const bounds = event.currentTarget.getBoundingClientRect();
+            dragOffset.current = event.clientX - bounds.right;
+            event.currentTarget.focus();
+            event.currentTarget.setPointerCapture(event.pointerId);
+          }}
+          onPointerMove={(event) => {
+            if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+            const bounds = workspaceRef.current?.getBoundingClientRect();
+            if (bounds) resizePreview(bounds.right - event.clientX + dragOffset.current);
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+            event.preventDefault();
+            const preview = event.currentTarget.nextElementSibling;
+            if (preview) resizePreview(preview.getBoundingClientRect().width + (event.key === "ArrowLeft" ? 32 : -32));
+          }}
+          onDoubleClick={() => setPreviewWidth(38)}
+        />
+        <section id="phone-preview" className="preview-pane" aria-label="Phone preview">
           <div className="preview-header">
             <h2><Smartphone size={16} /> Preview</h2>
             <select aria-label="Preview size" value={compact ? "compact" : "standard"}

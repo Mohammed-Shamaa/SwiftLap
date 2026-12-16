@@ -35,7 +35,7 @@ button:disabled { cursor: wait; opacity: .7; }
 .saved { color: var(--muted); font-size: 12px; }
 .run { background: #c8b9ff; color: #241748; padding: 8px 15px; border-radius: 7px; font-weight: 700; font-size: 13px; }
 .run:hover:enabled { background: #dbd1ff; }
-.workspace { flex: 1; display: grid; grid-template-columns: 194px minmax(290px, 1fr) minmax(320px, 38%); }
+.workspace { --explorer-width: 194px; flex: 1; display: grid; grid-template-columns: var(--explorer-width) minmax(280px, 1fr) 10px clamp(250px, var(--preview-width, 38%), calc(100% - var(--explorer-width) - 290px)); }
 .explorer { background: #161720; border-right: 1px solid var(--border); padding: 18px 10px; }
 .explorer h2 { margin: 0 0 22px 10px; color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
 .folder, .file { display: flex; align-items: center; gap: 8px; padding: 8px 10px; font-size: 13px; }
@@ -57,13 +57,16 @@ button:disabled { cursor: wait; opacity: .7; }
 .problem-list { max-height: 152px; min-height: 65px; overflow: auto; padding: 3px 17px 12px; color: var(--muted); font-size: 13px; }
 .problem-list button { display: flex; gap: 7px; text-align: left; padding: 5px 0; color: #ffbac6; }
 .problem-list svg { flex-shrink: 0; margin-top: 2px; }
-.preview-pane { display: flex; flex-direction: column; background: #171821; border-left: 1px solid var(--border); min-width: 0; }
+.workspace-divider { display: grid; place-items: center; background: #191a24; cursor: col-resize; touch-action: none; user-select: none; }
+.workspace-divider::after { content: ""; width: 2px; height: 44px; border-radius: 2px; background: #58536c; }
+.workspace-divider:is(:hover, :focus-visible, :active)::after { background: var(--accent); }
+.preview-pane { display: flex; flex-direction: column; background: #171821; min-width: 0; }
 .preview-header { display: flex; justify-content: space-between; align-items: center; gap: 10px; border-bottom: 1px solid var(--border); padding: 7px 15px; min-height: 44px; }
 .preview-header h2 { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 650; }
 .preview-header select { background: #222331; color: #ddd9ec; border: 1px solid #383949; border-radius: 5px; padding: 4px 7px; font-size: 12px; }
 .preview-canvas { flex: 1; min-height: 0; display: grid; place-items: center; padding: 24px 14px; background: radial-gradient(ellipse, #242235 0, #171821 75%); }
-.phone { width: min(100%, 282px); aspect-ratio: 282 / 530; border: 2px solid #545363; padding: 6px; border-radius: 40px; background: #121118; box-shadow: 0 20px 50px #080810aa; }
-.phone.compact { max-width: 238px; }
+.phone { width: min(100%, 490px, max(300px, calc((100dvh - 215px) * 282 / 530))); aspect-ratio: 282 / 530; border: 2px solid #545363; padding: 6px; border-radius: 40px; background: #121118; box-shadow: 0 20px 50px #080810aa; }
+.phone.compact { max-width: 260px; }
 .phone-screen { height: 100%; position: relative; overflow: hidden; border-radius: 31px; background: #f8f7fc; color: #242135; display: flex; flex-direction: column; color-scheme: light; }
 .device-bar { display: flex; justify-content: space-between; align-items: center; flex-shrink: 0; padding: 13px 16px 9px; font-weight: 650; font-size: 11px; position: relative; }
 .device-bar i { position: absolute; left: 50%; transform: translateX(-50%); width: 64px; height: 18px; background: #181720; border-radius: 20px; }
@@ -124,12 +127,13 @@ button:disabled { cursor: wait; opacity: .7; }
 .file-toolbar > button { white-space: nowrap; }
 .preview-entry { text-align: center; color: var(--muted); font-size: 11px; padding: 0 10px 8px; overflow-wrap: anywhere; }
 @media (max-width: 930px) {
-  .workspace { grid-template-columns: 158px minmax(280px, 1fr) minmax(250px, 34%); }
+  .workspace { --explorer-width: 158px; }
   .explorer { padding-inline: 6px; }
   .file { padding-left: 11px; }
 }
 @media (max-width: 720px) {
   .workspace { grid-template-columns: minmax(0, 1fr); }
+  .workspace-divider { display: none; }
   .explorer { border-right: 0; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 5px; padding: 7px; }
   .explorer h2 { margin: 0 3px 0 5px; }
   .explorer { display: block; }

@@ -67,6 +67,7 @@ async function prepareSchema({ auth, pool }: ReturnType<typeof createAccountServ
         expires_at timestamptz NOT NULL
       )
     `);
+    await lock.query("ALTER TABLE swiftlab_runner_snapshot ADD COLUMN IF NOT EXISTS seed_id text");
     await lock.query("COMMIT");
   } catch (error) {
     await lock.query("ROLLBACK").catch(() => {});

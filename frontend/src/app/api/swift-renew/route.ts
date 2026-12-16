@@ -25,7 +25,8 @@ export async function GET(request: Request) {
     if (!lock.rows[0].locked) return Response.json({ status: "already running" });
 
     const row = (await client.query<{ snapshot_id: string; expires_at: Date }>(
-      "SELECT snapshot_id, expires_at FROM swiftlab_runner_snapshot WHERE singleton",
+      "SELECT snapshot_id, expires_at FROM swiftlab_runner_snapshot WHERE singleton AND seed_id = $1",
+      [seed],
     )).rows[0];
     if (row && row.expires_at.getTime() - Date.now() > 3 * day) {
       return Response.json({ status: "current", expiresAt: row.expires_at });
@@ -46,11 +47,13 @@ export async function GET(request: Request) {
     try {
       const check = await sandbox.runCommand("/opt/swiftlab/usr/bin/swiftc", ["--version"]);
       if (check.exitCode || !(await check.stdout()).includes("Swift version 6.2")) throw new Error("Swift check failed");
+      const packageManager = await sandbox.runCommand("/opt/swiftlab/usr/bin/swift-run", ["--version"]);
+      if (packageManager.exitCode) throw new Error("Swift Package Manager check failed");
       const next = await sandbox.snapshot({ expiration: 7 * day });
       if (next.status !== "created" || !next.expiresAt) throw new Error("Snapshot not ready");
       await client.query(
-        "INSERT INTO swiftlab_runner_snapshot (singleton, snapshot_id, expires_at) VALUES (true, $1, $2) ON CONFLICT (singleton) DO UPDATE SET snapshot_id = EXCLUDED.snapshot_id, expires_at = EXCLUDED.expires_at",
-        [next.snapshotId, next.expiresAt],
+        "INSERT INTO swiftlab_runner_snapshot (singleton, snapshot_id, expires_at, seed_id) VALUES (true, $1, $2, $3) ON CONFLICT (singleton) DO UPDATE SET snapshot_id = EXCLUDED.snapshot_id, expires_at = EXCLUDED.expires_at, seed_id = EXCLUDED.seed_id",
+        [next.snapshotId, next.expiresAt, seed],
       );
       await client.query("COMMIT");
       return Response.json({ status: "renewed", expiresAt: next.expiresAt });

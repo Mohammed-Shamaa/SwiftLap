@@ -29,7 +29,12 @@ For an external library checked into Vendor/Example, use
 `.package(path: "Vendor/Example")` in the root manifest and reference its product
 from the executable target.
 
-The worker runs without network access. URL-based dependencies need to be
-included locally and referenced by path. The request limit is 128 files and
+On Vercel, public HTTPS GitHub dependencies in Swift package manifests are
+resolved in a disposable sandbox with access limited to GitHub hosts. Only
+manifests and lockfiles are staged during resolution. The resolver then closes
+network access before uploading source and resource files and running the
+executable. Private repositories, other hosts, and binary artifacts fetched at
+build time are outside this support. The self-hosted Docker runner remains
+offline and accepts vendored dependencies. The request limit is 128 files and
 512 KiB of encoded input. The sandbox has a short execution limit, so projects
 that take longer to compile can time out. These limits also apply on Hobby.

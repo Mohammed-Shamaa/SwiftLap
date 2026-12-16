@@ -23,28 +23,50 @@ export async function runSwiftSandbox(snapshotId: string, body: Buffer): Promise
     return Response.json({ message: "Invalid Swift project files." }, { status: 400 });
   }
   const pack = files.some(({ path }) => path === "Package.swift");
+  const githubDependencies = pack && files.some(({ path, source, encoding }) =>
+    !encoding && /(?:^|\/)Package(?:@swift-[\d.]+)?\.swift$/.test(path) && /https:\/\/github\.com\//i.test(source));
   if (!pack && files.some(({ path, encoding }) => encoding || !path.endsWith(".swift"))) {
     return Response.json({ message: "Project resources require a root Package.swift." }, { status: 400 });
   }
   const sandbox = await Sandbox.create({
     source: { type: "snapshot", snapshotId },
     persistent: false,
-    networkPolicy: "deny-all",
+    networkPolicy: githubDependencies
+      ? { allow: ["github.com", "codeload.github.com", "objects.githubusercontent.com"] }
+      : "deny-all",
     resources: { vcpus: 1 },
-    timeout: 25_000,
+    timeout: githubDependencies ? 48_000 : 25_000,
   });
   try {
     const paths = files.map(({ path }) => root + "/" + path);
     const folders = [...new Set(paths.map((path) => path.slice(0, path.lastIndexOf("/"))))];
     const setup = await sandbox.runCommand("mkdir", ["-p", ...folders]);
     if (setup.exitCode) throw new Error("Could not prepare Swift project.");
-    await sandbox.writeFiles(files.map(({ source, encoding }, index) => ({
+    const inputs = files.map(({ source, encoding }, index) => ({
       path: paths[index], content: Buffer.from(source, encoding ?? "utf8"),
-    })));
+    }));
+    if (githubDependencies) {
+      // Only manifests and lockfiles are needed during dependency resolution.
+      const manifest = /\/(?:Package(?:@swift-[\d.]+)?\.swift|Package\.resolved)$/;
+      await sandbox.writeFiles(inputs.filter(({ path }) => manifest.test(path)));
+      const resolved = await sandbox.runCommand({
+        cmd: "bash",
+        cwd: root,
+        env: { GIT_TERMINAL_PROMPT: "0" },
+        args: ["-c", 'PATH=/opt/swiftlab/usr/bin:$PATH timeout 22s swift package resolve 2>&1 | head -c 32000; exit "${PIPESTATUS[0]}"'],
+      });
+      if (resolved.exitCode !== 0) {
+        return Response.json({ output: await resolved.stdout(), exitCode: resolved.exitCode, engine: "Swift 6.2 · Linux" });
+      }
+      await sandbox.updateNetworkPolicy("deny-all");
+      await sandbox.writeFiles(inputs.filter(({ path }) => !manifest.test(path)));
+    } else {
+      await sandbox.writeFiles(inputs);
+    }
     const flags = files.some(({ source }) => /^\s*@main\b/m.test(source)) ? ["-parse-as-library"] : [];
     // The shell program is fixed. Source filenames are positional arguments.
     const invocation = pack
-      ? 'PATH=/opt/swiftlab/usr/bin:$PATH swift run -j 1'
+      ? 'PATH=/opt/swiftlab/usr/bin:$PATH swift run -j 1' + (githubDependencies ? ' --force-resolved-versions' : '')
       : '"/opt/swiftlab/usr/bin/swiftc" -module-name SwiftLabProgram "$@" -o /tmp/swiftlab-program && /tmp/swiftlab-program';
     const result = await sandbox.runCommand({
       cmd: "bash",

@@ -1,7 +1,7 @@
 import { activeSwiftSnapshot } from "@/lib/swift-snapshot";
 import { runSwiftSandbox } from "./sandbox";
 
-export const maxDuration = 40;
+export const maxDuration = 60;
 
 export async function POST(request: Request) {
   const url = process.env.SWIFTLAB_RUNNER_URL;

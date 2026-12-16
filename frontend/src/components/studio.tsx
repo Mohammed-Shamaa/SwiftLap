@@ -4,13 +4,14 @@ import Editor, { loader, type OnMount } from "@monaco-editor/react";
 import { BatteryFull, Braces, ChevronDown, CircleAlert, CodeXml, Download, FilePlus2, FolderOpen, Play, Plus, Radio, Signal, Smartphone, Wifi, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { editor } from "monaco-editor";
+import { dependencies } from "../../package.json";
 import { MAX_PROJECT_PREVIEW_BYTES, MAX_PROJECT_PREVIEW_FILES, parseResponse, type Diagnostic, type Preview } from "@/lib/preview";
 import { exportProject, fileLanguage, filename, fileTree, validPath, type Project, type ProjectSummary } from "@/lib/projects";
 import { ProjectFileTree } from "./file-tree";
 import { PhoneContent } from "./phone";
 import type { DraftEdit, Saved } from "./projects";
 
-loader.config({ paths: { vs: "/monaco/vs" } });
+loader.config({ paths: { vs: `/monaco/${dependencies["monaco-editor"]}/vs` } });
 
 type RunState = "ready" | "running" | "success" | "error";
 
@@ -328,7 +329,7 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
               height="100%" path={"/" + project.id + "/" + selected.path.split("/").map(encodeURIComponent).join("/")}
               language={fileLanguage(selected.path)} value={selected.content} onMount={onMount} onChange={changeSource}
               theme="vs-dark" loading={<span className="editor-loading">Loading editor…</span>}
-              options={{ automaticLayout: true, minimap: { enabled: false }, fontSize: 14, fontFamily: "Consolas, monospace",
+              options={{ automaticLayout: true, editContext: false, minimap: { enabled: false }, fontSize: 14, fontFamily: "Consolas, monospace",
                 lineHeight: 24, tabSize: 4, padding: { top: 18 }, scrollBeyondLastLine: false, ariaLabel: selected.path }}
             /> : <div className="editor-placeholder">{selected ? "This file is included in the project ZIP." : "Select a file to edit."}</div>}
           </div>

@@ -1,6 +1,7 @@
 export type Expression =
   | { kind: "literal"; value: string | number | boolean | null }
   | { kind: "string"; source: string }
+  | { kind: "try"; value: Expression }
   | { kind: "name"; name: string }
   | { kind: "member"; base?: Expression; name: string }
   | { kind: "array"; items: Expression[] }
@@ -20,13 +21,13 @@ export type Statement =
   | { kind: "while"; test: Expression; body: Statement[] }
   | { kind: "guard"; test: Expression; failure: Statement[] };
 export type Property = {
-  name: string; attributes: string[]; isStatic: boolean; value?: Expression; body?: Statement[];
+  name: string; attributes: string[]; isStatic: boolean; value?: Expression; body?: Statement[]; observer?: Statement[];
 };
 export type Declaration = {
   name: string; kind: "struct" | "class" | "enum" | "extension";
-  properties: Property[]; methods: Map<string, SwiftFunction>; isMain: boolean;
+  properties: Property[]; methods: Map<string, SwiftFunction>; isMain: boolean; initializer?: SwiftFunction;
 };
-type SwiftFunction = { parameters: string[]; body: Statement[] };
+type SwiftFunction = { parameters: string[]; defaults?: (Expression | undefined)[]; body: Statement[] };
 export type SwiftProgram = {
   declarations: Declaration[];
   functions: Map<string, SwiftFunction>;
@@ -38,7 +39,7 @@ const precedence = new Map([
   [">", 5], ["<", 5], [">=", 5], ["<=", 5], ["...", 6], ["..<", 6],
   ["+", 7], ["-", 7], ["*", 8], ["/", 8], ["%", 8],
 ]);
-const modifiers = new Set(["private", "fileprivate", "public", "internal", "final", "static"]);
+const modifiers = new Set(["private", "fileprivate", "public", "internal", "final", "static", "mutating"]);
 const identifier = /^[A-Za-z_$][\w$]*$/;
 const tokenPattern = /\/\/[^\r\n]*|\/[\*][\s\S]*?\*\/|"(?:[^"\\]|\\.)*"|\\\.[A-Za-z_]\w*|\$?[A-Za-z_][\w$]*|\$\d+|\d+(?:\.\d+)?|\.\.\.|\.\.<|\?\?|==|!=|>=|<=|\+=|-=|->|\r?\n|[^\S\r\n]+|[{}()\[\].,:;?=!+\-*/%<>@#]/gy;
 
@@ -122,17 +123,19 @@ class Parser {
   private functionBody(): SwiftFunction {
     this.need("(");
     const parameters: string[] = [];
+    const defaults: (Expression | undefined)[] = [];
     while (!this.eat(")")) {
       const names = this.until([":"]);
       this.need(":");
       const parameter = names.at(-1);
       if (!parameter || !identifier.test(parameter)) throw new Error("Unsupported function parameter");
       parameters.push(parameter);
-      this.until([",", ")"]);
+      this.until(["=", ",", ")"]);
+      defaults.push(this.eat("=") ? this.expression() : undefined);
       this.eat(",");
     }
     this.until(["{"]);
-    return { parameters, body: this.block() };
+    return { parameters, defaults, body: this.block() };
   }
 
   program(allowStatements: boolean): SwiftProgram {
@@ -168,15 +171,13 @@ class Parser {
         this.need("{");
         const properties: Property[] = [];
         const methods: Declaration["methods"] = new Map();
+        let initializer: SwiftFunction | undefined;
         this.lines();
         while (!this.eat("}")) {
           const modifiers = this.attributes();
           const member = this.take();
           if (member === "init") {
-            this.need("(");
-            this.balanced(")");
-            this.until(["{"]);
-            this.balanced("}");
+            initializer = this.functionBody();
             this.lines();
             continue;
           }
@@ -184,8 +185,22 @@ class Parser {
           if (member === "var" || member === "let") {
             if (this.eat(":")) this.until(["=", "{", "\n", "}"]);
             const value = this.eat("=") ? this.expression() : undefined;
-            const body = this.peek() === "{" ? this.block() : undefined;
-            properties.push({ name: memberName, ...modifiers, value, body });
+            let body: Statement[] | undefined;
+            let observer: Statement[] | undefined;
+            if (this.peek() === "{") {
+              const start = this.cursor;
+              this.take();
+              this.lines();
+              if (this.eat("didSet")) {
+                observer = this.block();
+                this.lines();
+                this.need("}");
+              } else {
+                this.cursor = start;
+                body = this.block();
+              }
+            }
+            properties.push({ name: memberName, ...modifiers, value, body, observer });
           } else if (member === "func") {
             methods.set(memberName, this.functionBody());
           } else if (member === "case") {
@@ -193,7 +208,7 @@ class Parser {
           } else throw new Error(`Unsupported Swift member '${member}'`);
           this.lines();
         }
-        result.declarations.push({ name, kind, properties, methods, isMain: annotations.attributes.includes("main") });
+        result.declarations.push({ name, kind, properties, methods, initializer, isMain: annotations.attributes.includes("main") });
       } else if (kind === "typealias") {
         this.until(["\n"]);
       } else if (allowStatements && annotations.attributes.length === 0) {
@@ -288,6 +303,11 @@ class Parser {
   }
   private atom(): Expression {
     const token = this.peek();
+    if (token === "try") {
+      this.take();
+      this.need("?");
+      return { kind: "try", value: this.expression(9, false) };
+    }
     if (token === "{") return this.closure();
     this.take();
     if (token === "(") {
@@ -298,7 +318,7 @@ class Parser {
     if (token === ".") return { kind: "member", name: this.name() };
     if (token === "[") return { kind: "array", items: this.commaList("]", () => this.expression()) };
     if (token.startsWith('"')) return { kind: "string", source: token.slice(1, -1) };
-    if (token.startsWith("\\.")) return { kind: "name", name: token.slice(2) };
+    if (token.startsWith("\\.")) return { kind: "member", name: token.slice(2) };
     if (/^\d/.test(token)) return { kind: "literal", value: Number(token) };
     if (token === "-") return { kind: "binary", operator: "-", left: { kind: "literal", value: 0 }, right: this.expression(9) };
     if (token === "true" || token === "false" || token === "nil") {

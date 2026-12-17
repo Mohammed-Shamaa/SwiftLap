@@ -219,7 +219,12 @@ export default function Projects({ storage = localStorageAdapter, accountId, Acc
     try {
       await flush();
       await storage.remove(id);
-      try { localStorage.removeItem(draftPrefix + id); } catch { /* Storage may be disabled. */ }
+      try {
+        localStorage.removeItem(draftPrefix + id);
+        for (const key of Object.keys(localStorage)) {
+          if (key.startsWith(`swiftlab-app:${id}:`)) localStorage.removeItem(key);
+        }
+      } catch { /* Storage may be disabled. */ }
       setProjects((all) => all.filter((item) => item.id !== id));
       if (active.current?.id === id) {
         active.current = undefined;

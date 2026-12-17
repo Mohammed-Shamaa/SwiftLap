@@ -171,6 +171,7 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
       ? [{ path: file.path, source: file.content }] : []);
     request.current?.abort();
     const controller = new AbortController();
+    let interactiveFailure: Diagnostic | undefined;
     request.current = controller;
     setState("running");
     setIssues([]);
@@ -239,7 +240,10 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
         try {
           const { SwiftWebRuntime } = await import("@/lib/swift-web-runtime");
           if (controller.signal.aborted) return;
-          const runtime = new SwiftWebRuntime(files.map((file) => file.source), entryType);
+          const runtime = new SwiftWebRuntime(files.map((file) => file.source), entryType, {
+            getItem: (key) => localStorage.getItem(`swiftlab-app:${workspace.id}:${key}`),
+            setItem: (key, value) => localStorage.setItem(`swiftlab-app:${workspace.id}:${key}`, value),
+          });
           const initial = runtime.render();
           setInteractive({ runtime, initial });
           setResult(undefined);
@@ -249,6 +253,7 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
         } catch (error) {
           if (controller.signal.aborted) return;
           const message = error instanceof Error ? error.message : "This SwiftUI project could not be interpreted.";
+          interactiveFailure = { message, line: 1, column: 1 };
           setInteractive(undefined);
           setResult(undefined);
           setIssues([{ message, line: 1, column: 1 }]);
@@ -270,7 +275,7 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
       const parsed = parseResponse(await response.json());
       if (controller.signal.aborted) return;
       setCheckedSources(new Map(files.map(({ path, source }) => [path, source])));
-      setIssues(parsed.diagnostics);
+      setIssues(!parsed.root && interactiveFailure ? [interactiveFailure] : parsed.diagnostics);
       if (parsed.root) {
         setResult(parsed);
         setRevision((value) => value + 1);
@@ -282,7 +287,7 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
       }
     } catch {
       if (controller.signal.aborted) return;
-      setIssues([{ message: "Could not load the preview. Try running again.", line: 1, column: 1 }]);
+      setIssues([interactiveFailure ?? { message: "Could not load the preview. Try running again.", line: 1, column: 1 }]);
       setResult(undefined);
       setState("error");
       setPanelOpen(true);

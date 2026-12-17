@@ -129,6 +129,14 @@ button:disabled { cursor: wait; opacity: .7; }
 .live-nav-link { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 44px; color: #1454a8; text-align: start; }
 .live-nav-link svg { flex-shrink: 0; }
 .live-stack { display: flex; flex-direction: column; min-height: 0; min-width: 0; gap: 8px; }
+.live-swipe-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; touch-action: pan-y; }
+.live-swipe-row > button { min-width: 44px; min-height: 44px; color: #1454a8; }
+.live-row-content, .live-editable-row > .live-swipe-row { min-width: 0; flex: 1; }
+.live-row-content > .live-nav-link { width: 100%; }
+.live-row-actions { grid-column: 1 / -1; display: flex; gap: 8px; padding: 8px; background: #f0eef6; border-radius: 8px; }
+.live-row-actions button { min-height: 44px; padding: 8px 16px; border-radius: 8px; background: #e1efe6; }
+.live-editable-row { display: flex; align-items: center; gap: 8px; }
+.live-editable-row > button { min-width: 44px; min-height: 44px; color: #c92a34; }
 .live-horizontal { flex-direction: row; align-items: center; min-width: 0; }
 .live-overlay { display: grid; place-items: center; }
 .live-overlay > * { grid-area: 1 / 1; }

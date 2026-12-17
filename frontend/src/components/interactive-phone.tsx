@@ -72,7 +72,32 @@ function buttonLabel(node: WebView): string | undefined {
 function navigationSetting(node: WebView | undefined, key: string): unknown {
   if (!node) return undefined;
   const value = node.settings.get(key);
-  return value ?? (node.name === "Root" && node.children.length === 1 ? navigationSetting(node.children[0], key) : undefined);
+  return value ?? (node.name === "Root" ? node.children.map((child) => navigationSetting(child, key)).find((item) => item !== undefined) : undefined);
+}
+
+function SwipeRow({ children, actions, leading }: { children: ReactNode; actions: ReactNode; leading: boolean }) {
+  const [open, setOpen] = useState(false);
+  const start = useRef<{ x: number; y: number } | undefined>(undefined);
+  return <div className="live-swipe-row"
+    onTouchStart={(event) => {
+      const touch = event.touches.length === 1 ? event.touches[0] : undefined;
+      start.current = touch ? { x: touch.clientX, y: touch.clientY } : undefined;
+    }}
+    onTouchCancel={() => { start.current = undefined; }}
+    onTouchEnd={(event) => {
+      const from = start.current;
+      start.current = undefined;
+      const touch = event.changedTouches[0];
+      if (!from || !touch || Math.abs(touch.clientX - from.x) < 48 || Math.abs(touch.clientY - from.y) > 32) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(leading ? touch.clientX > from.x : touch.clientX < from.x);
+    }}>
+    <div className="live-row-content">{children}</div>
+    <button type="button" aria-label={open ? "Hide row actions" : "Show row actions"}
+      aria-expanded={open} onClick={() => setOpen((value) => !value)}>•••</button>
+    {open && <div className="live-row-actions" onClick={() => setOpen(false)}>{actions}</div>}
+  </div>;
 }
 
 function NavigationPage({ title, back, showBack, children }: {
@@ -164,6 +189,13 @@ function RenderInteractive({ node, assets, perform, afterButton, navigationBack 
   );
   const children = node.children.map((item, index) => child(item, index));
   switch (node.name) {
+    case "ForEach": return <>{children}</>;
+    case "swipeActions": return <SwipeRow leading={word(node.settings.get("edge")) === "leading"}
+      actions={children.slice(1)}>{children[0]}</SwipeRow>;
+    case "EditableRow": return <div className="live-editable-row">
+      {node.remove && <button type="button" aria-label="Delete row" onClick={() => perform(node.remove!)}><Minus size={18} /></button>}
+      {children}
+    </div>;
     case "Text": return <span className="live-text" style={style}>{node.text}</span>;
     case "Toggle": return <label className="live-toggle" style={style}>
       <span>{node.text}</span>

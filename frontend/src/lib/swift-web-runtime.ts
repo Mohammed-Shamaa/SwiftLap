@@ -28,14 +28,16 @@ export type WebView = {
   input?: { value: string | boolean; update: (value: string | boolean) => void };
   dismiss?: () => void;
   message?: WebView[];
+  remove?: () => void;
 };
 
 const stackAliases: Record<string, string> = { LazyVStack: "VStack", LazyHStack: "HStack", Group: "VStack" };
-const primitives = new Set([...Object.keys(stackAliases), "NavigationLink", "List", "Form", "Section", "Text", "TextField", "SecureField", "Toggle", "Button", "Image", "VStack", "HStack", "ZStack", "ScrollView", "Spacer", "Divider", "Rectangle", "Color", "ToolbarItem"]);
-const types = new Set(["Decimal", "Color", "NumberFormatter", "NSDecimalNumber", "Locale", "RoundedRectangle"]);
+const primitives = new Set([...Object.keys(stackAliases), "NavigationLink", "List", "Form", "Section", "Text", "TextField", "SecureField", "Toggle", "Button", "Image", "VStack", "HStack", "ZStack", "ScrollView", "Spacer", "Divider", "Rectangle", "Color", "ToolbarItem", "Label", "EditButton"]);
+const types = new Set(["Decimal", "Color", "NumberFormatter", "NSDecimalNumber", "Locale", "RoundedRectangle", "UUID", "Array", "JSONEncoder", "JSONDecoder", "UserDefaults"]);
 const colors: Record<string, string> = {
   white: "#fff", black: "#161421", clear: "transparent", primary: "#242135", gray: "#686779",
   green: "#198048", blue: "#006ee6", orange: "#bd4b00", red: "#c92a34", indigo: "#5145cd",
+  secondary: "#686779",
 };
 const localState = new Set(["State", "StateObject"]);
 const currency = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
@@ -87,6 +89,7 @@ function setting(value: Value): StyleValue {
 }
 
 function color(value: Value): string {
+  if (kind(value, "view") && value.name === "Color") return label(value.settings.get("background") ?? null);
   const name = label(value);
   if (!kind(value, "enum")) return name;
   if (Object.hasOwn(colors, name)) return colors[name];
@@ -123,8 +126,12 @@ export class SwiftWebRuntime {
   private navigationFrame?: NavigationFrame;
   private consoleOutput: string[] = [];
   private budget = 35_000;
+  private editing = false;
+  private readonly defaults = new Map<string, string>();
+  private readonly observers: { instance: Instance; property: string; body: Statement[]; snapshot: string }[] = [];
 
-  constructor(sources: string[], private readonly entry: string) {
+  constructor(sources: string[], private readonly entry: string,
+    private readonly storage?: { getItem: (key: string) => string | null; setItem: (key: string, value: string) => void }) {
     if (sources.length > 128 || sources.reduce((total, source) => total + source.length, 0) > 512_000) {
       throw new Error("This interactive Swift preview exceeds its source limit");
     }
@@ -181,6 +188,13 @@ export class SwiftWebRuntime {
   perform(action: () => void) {
     this.budget = 35_000;
     action();
+    for (const observer of this.observers) {
+      const current = JSON.stringify(this.encode(this.read(observer.instance.scope, observer.property)));
+      if (current !== observer.snapshot) {
+        observer.snapshot = current;
+        this.run(observer.body, observer.instance.scope, "observer/" + observer.property);
+      }
+    }
   }
   private step() {
     if (--this.budget < 0) throw new Error("The interactive Swift preview exceeded its execution limit");
@@ -203,7 +217,7 @@ export class SwiftWebRuntime {
       const outcome = this.statements(fn.body, local, key);
       return "returned" in outcome ? outcome.returned : outcome.values.at(-1) ?? null;
     };
-    if (primitives.has(name) || name === "ForEach" || name === "NavigationStack") {
+    if (primitives.has(name) || name === "ForEach" || name === "NavigationStack" || name === "NavigationView") {
       return (args, key) => this.component(name, args, key);
     }
     throw new Error(`Unsupported Swift identifier '${name}'`);
@@ -289,6 +303,8 @@ export class SwiftWebRuntime {
     this.step();
     switch (expression.kind) {
       case "literal": return expression.value;
+      case "try":
+        try { return this.evaluate(expression.value, environment, key); } catch { return null; }
       case "string": return expression.source.replace(/\\\(([^()]*(?:\([^()]*\)[^()]*)*)\)/g, (_, source: string) => {
         let parsed = this.interpolations.get(source);
         if (!parsed) {
@@ -304,6 +320,19 @@ export class SwiftWebRuntime {
         : { kind: "enum", name: expression.name };
       case "index": {
         const array = this.evaluate(expression.base, environment, key);
+        if (kind(array, "binding")) {
+          const index = number(this.evaluate(expression.index, environment, key));
+          return { kind: "binding", get: () => {
+            const values = array.get();
+            if (!Array.isArray(values)) throw new Error("Expected a Swift array binding");
+            return values[index] ?? null;
+          }, set: (value) => {
+            const values = array.get();
+            if (!Array.isArray(values)) throw new Error("Expected a Swift array binding");
+            values[index] = value;
+            array.set(values);
+          } };
+        }
         if (!Array.isArray(array)) throw new Error("Expected a Swift array");
         return array[number(this.evaluate(expression.index, environment, key))] ?? null;
       }
@@ -312,6 +341,12 @@ export class SwiftWebRuntime {
       case "closure": return this.makeClosure(expression, environment);
       case "binary": return this.binary(expression, environment, key);
       case "call": {
+        if (expression.callee.kind === "member" && expression.callee.base && expression.callee.name === "toggle") {
+          const binding = this.reference(expression.callee.base, environment, key);
+          if (typeof binding.get() !== "boolean") throw new Error("Toggle requires a Boolean property");
+          binding.set(!binding.get());
+          return null;
+        }
         const target = this.evaluate(expression.callee, environment, key + "/callee");
         const args = expression.args.map(({ label, value }, i) => ({ label, value: this.evaluate(value, environment, `${key}/arg${i}`) }));
         if (kind(target, "type")) return this.construct(target.name, args, key, environment.dismiss);
@@ -382,12 +417,17 @@ export class SwiftWebRuntime {
       case "Locale": return label(named.get("identifier") ?? "en_US");
       case "RoundedRectangle": return number(named.get("cornerRadius") ?? 0);
       case "NumberFormatter": return { kind: "instance", name, scope: scope() };
+      case "UUID": return crypto.randomUUID();
+      case "Array": return positional[0] ?? [];
+      case "JSONEncoder": return { kind: "instance", name, scope: scope() };
+      case "JSONDecoder": return { kind: "instance", name, scope: scope() };
     }
     const declaration = this.declarations.get(name);
     if (!declaration) throw new Error(`Unsupported Swift type '${name}'`);
     const body = declaration.properties.find((property) => property.name === "body")?.body;
     const environment = scope(this.global, dismiss);
     const instance: Instance = { kind: "instance", name, scope: environment };
+    environment.values.set("self", instance);
     let parameterIndex = 0;
     for (const property of declaration.properties) {
       if (property.isStatic || property.body) continue;
@@ -413,16 +453,55 @@ export class SwiftWebRuntime {
     for (const [method, definition] of declaration.methods) {
       environment.values.set(method, this.makeClosure({ kind: "closure", ...definition }, environment));
     }
+    if (declaration.initializer) {
+      const initializer = declaration.initializer;
+      const local = scope(environment);
+      initializer.parameters.forEach((parameter, index) => local.values.set(parameter,
+        named.get(parameter) ?? positional[index] ?? (initializer.defaults?.[index]
+          ? this.evaluate(initializer.defaults[index]!, environment, key + "/default/" + parameter) : null)));
+      this.run(initializer.body, local, key + "/init");
+    }
+    for (const property of declaration.properties) {
+      if (property.observer) this.observers.push({ instance, property: property.name, body: property.observer,
+        snapshot: JSON.stringify(this.encode(this.read(environment, property.name))) });
+    }
     return body ? this.run(body, environment, key + "/body") : instance;
+  }
+
+  private encode(value: Value): unknown {
+    this.step();
+    if (Array.isArray(value)) return value.map((item) => this.encode(item));
+    if (kind(value, "instance")) return Object.fromEntries(
+      (this.declarations.get(value.name)?.properties ?? []).filter((property) => !property.isStatic && !property.body)
+        .map((property) => [property.name, this.encode(this.read(value.scope, property.name))]));
+    if (value === null || ["string", "boolean", "number"].includes(typeof value)) return value;
+    throw new Error("Unsupported Codable value");
+  }
+
+  private decode(value: unknown, type: Value, key: string): Value {
+    this.step();
+    if (Array.isArray(value)) return value.map((item, index) => this.decode(item, Array.isArray(type) ? type[0] : null, key + "/" + index));
+    if (value !== null && typeof value === "object" && kind(type, "type") && this.declarations.has(type.name)) {
+      return this.construct(type.name, Object.entries(value).map(([label, item]) => ({ label, value: this.decode(item, null, key + "/" + label) })), key);
+    }
+    if (value === null || typeof value === "string" || typeof value === "boolean" || typeof value === "number") return value;
+    throw new Error("Unsupported decoded Swift value");
   }
 
   private member(value: Value, name: string, environment: Scope, key: string): Value {
     if (value === null) return null;
+    if (kind(value, "binding")) {
+      const instance = value.get();
+      if (!kind(instance, "instance")) throw new Error("Expected a Swift object binding");
+      return this.reference({ kind: "member", base: { kind: "name", name: "self" }, name }, instance.scope, key);
+    }
     if (kind(value, "view")) return (args, callKey) => this.modifier(value, name, args, callKey);
     if (kind(value, "enum") || typeof value === "string" && value.startsWith("rgb(")) {
       if (name === "opacity" || name === "ignoresSafeArea") return () => value;
     }
     if (kind(value, "type")) {
+      if (value.name === "UserDefaults" && name === "standard") return { kind: "instance", name: "UserDefaults", scope: scope() };
+      if (name === "self") return value;
       if (value.name === "Decimal" && name === "zero") return 0;
       if (value.name === "Color" && Object.hasOwn(colors, name)) {
         const result = view("Color");
@@ -437,6 +516,23 @@ export class SwiftWebRuntime {
       }
     }
     if (kind(value, "instance")) {
+      if (value.name === "JSONEncoder" && name === "encode") return (args) => JSON.stringify(this.encode(args[0]?.value ?? null));
+      if (value.name === "JSONDecoder" && name === "decode") return (args, key) => {
+        const { positional, named } = evaluateArgs(args);
+        return this.decode(JSON.parse(label(named.get("from") ?? null)), positional[0] ?? null, key);
+      };
+      if (value.name === "UserDefaults" && name === "data") return (args) => {
+        const key = label(evaluateArgs(args).named.get("forKey") ?? null);
+        return this.storage ? this.storage.getItem(key) : this.defaults.get(key) ?? null;
+      };
+      if (value.name === "UserDefaults" && name === "set") return (args) => {
+        const { positional, named } = evaluateArgs(args);
+        const key = label(named.get("forKey") ?? null);
+        const data = label(positional[0] ?? null);
+        if (this.storage) this.storage.setItem(key, data);
+        else this.defaults.set(key, data);
+        return null;
+      };
       if (value.name === "NumberFormatter" && name === "string") return (args) => currency.format(number(args[0]?.value ?? 0));
       if (value.scope.values.has(name)) return this.read(value.scope, name);
     }
@@ -449,10 +545,27 @@ export class SwiftWebRuntime {
       }
     }
     if (Array.isArray(value)) return this.arrayMember(value, name);
+    if (typeof value === "boolean" && name === "toggle") throw new Error("Toggle requires a mutable Swift property");
     throw new Error(`Unsupported Swift property '${name}'`);
   }
 
   private arrayMember(array: Value[], name: string): Value {
+    if (name === "self") return array;
+    if (name === "count") return array.length;
+    if (name === "enumerated") return () => array.map((element, offset) => {
+      const local = scope();
+      local.values.set("offset", offset);
+      local.values.set("element", element);
+      return { kind: "instance", name: "EnumeratedElement", scope: local };
+    });
+    if (name === "remove") return (args) => {
+      const offsets = evaluateArgs(args).named.get("atOffsets");
+      if (!Array.isArray(offsets)) throw new Error("Expected array deletion offsets");
+      for (const offset of [...new Set(offsets.map(number))].sort((a, b) => b - a)) {
+        if (Number.isInteger(offset) && offset >= 0 && offset < array.length) array.splice(offset, 1);
+      }
+      return null;
+    };
     if (name === "isEmpty") return array.length === 0;
     if (name === "append") return (args) => {
       if (array.length >= 256) throw new Error("The Swift array exceeds its preview limit");
@@ -492,7 +605,7 @@ export class SwiftWebRuntime {
 
   private component(name: string, args: EvaluatedArgument[], key: string): Value {
     const { positional, named } = evaluateArgs(args);
-    if (name === "NavigationStack") {
+    if (name === "NavigationStack" || name === "NavigationView") {
       return this.navigationPage(key, 0, () => views(call(positional[0] ?? null, [], key + "/stack")));
     }
     if (name === "ForEach") {
@@ -507,13 +620,21 @@ export class SwiftWebRuntime {
         }
       }
       if (!array || array.length > 256) throw new Error("ForEach supports up to 256 array items or integer range values.");
-      return array.flatMap((value, index) => views(call(positional[1] ?? null, [{ value }], `${key}/item${index}`)));
+      return view("ForEach", array.flatMap((value, index) => views(call(positional[1] ?? null,
+        kind(value, "instance") && value.name === "EnumeratedElement"
+          ? [{ value: this.read(value.scope, "offset") }, { value: this.read(value.scope, "element") }] : [{ value }], `${key}/item${index}`))));
     }
     const result = view(stackAliases[name] ?? name);
     for (const field of ["spacing", "alignment", "placement"]) {
       if (named.has(field)) result.settings.set(field, setting(named.get(field)!));
     }
     if (name === "Text") result.text = label(positional[0] ?? "");
+    else if (name === "Label") result.children = [{ ...view("Text"), text: label(positional[0] ?? "") }];
+    else if (name === "EditButton") {
+      result.name = "Button";
+      result.children = [{ ...view("Text"), text: this.editing ? "Done" : "Edit" }];
+      result.action = () => { this.editing = !this.editing; };
+    }
     else if (name === "Toggle" || name === "TextField" || name === "SecureField") {
       const binding = named.get(name === "Toggle" ? "isOn" : "text") ?? null;
       if (!kind(binding, "binding")) throw new Error(name + " requires a binding.");
@@ -550,9 +671,10 @@ export class SwiftWebRuntime {
           ? call(destination, [], key + "/destination", dismiss) : destination);
       }
     } else if (name === "Button") {
-      const action = named.has("label") ? positional[0] : positional[1];
+      const action = named.get("action") ?? (named.has("label") ? positional[0] : positional[1]);
+      const content = named.get("label") ?? (named.has("action") ? positional[0] : undefined);
       result.action = () => { call(action ?? null, [], key + "/action"); };
-      result.children = named.has("label") ? views(call(named.get("label")!, [], key + "/label")) : [
+      result.children = content ? views(call(content, [], key + "/label")) : [
         { ...view("Text"), text: label(positional[0] ?? "") },
       ];
     } else if (typeof positional[0] === "function") result.children = views(call(positional[0], [], key + "/children"));
@@ -567,6 +689,17 @@ export class SwiftWebRuntime {
     const { positional, named } = evaluateArgs(args);
     const first = positional[0] ?? null;
     const field = (value: Value) => node.settings.set(name, setting(value));
+    if (name === "swipeActions") {
+      const result = view("swipeActions", [node, ...views(call(first, [], key + "/actions"))]);
+      result.settings.set("edge", setting(named.get("edge") ?? { kind: "enum", name: "trailing" }));
+      return result;
+    }
+    if (name === "onDelete") {
+      const action = named.get("perform") ?? first;
+      node.children = node.children.map((row, index) => ({ ...view("EditableRow", [row]),
+        remove: this.editing ? () => { call(action, [{ value: [index] }], key + "/delete"); } : undefined }));
+      return node;
+    }
     if (name === "sheet" || name === "navigationDestination" || name === "alert") {
       const binding = named.get("item") ?? named.get("isPresented") ?? null;
       const dismiss = close(binding);
@@ -598,12 +731,14 @@ export class SwiftWebRuntime {
         } else field(first);
         break;
       case "foregroundStyle":
+      case "foregroundColor":
       case "background":
       case "fill":
       case "tint":
-        node.settings.set(name === "fill" ? "background" : name, color(first));
+        node.settings.set(name === "fill" ? "background" : name === "foregroundColor" ? "foregroundStyle" : name, color(first));
         break;
-      case "clipShape": node.settings.set("cornerRadius", number(first)); break;
+      case "clipShape":
+      case "cornerRadius": node.settings.set("cornerRadius", number(first)); break;
       case "resizable": node.settings.set("objectFit", "fill"); break;
       case "scaledToFill": node.settings.set("objectFit", "cover"); break;
       case "scaledToFit": node.settings.set("objectFit", "contain"); break;
@@ -621,6 +756,7 @@ export class SwiftWebRuntime {
       case "navigationBarBackButtonHidden":
       case "lineLimit":
       case "presentationDragIndicator": field(first); break;
+      case "navigationBarTitle": node.settings.set("navigationTitle", setting(first)); break;
       case "buttonStyle":
       case "ignoresSafeArea":
       case "minimumScaleFactor":

@@ -1,7 +1,7 @@
 "use client";
 
 import { ChevronLeft, ChevronRight, Minus, Plus, X } from "lucide-react";
-import { useCallback, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { previewAssets } from "@/lib/preview-assets";
 import type { ProjectFile } from "@/lib/projects";
 import type { SwiftWebRuntime, WebView } from "@/lib/swift-web-runtime";
@@ -105,6 +105,38 @@ function NavigationPage({ title, back, showBack, children }: {
   </div>;
 }
 
+function NavigationSurface({ style, dismiss, underlay, destination }: {
+  style: CSSProperties;
+  dismiss?: () => void;
+  underlay: ReactNode;
+  destination: (back: () => void) => ReactNode;
+}) {
+  const [leaving, setLeaving] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const back = () => {
+    if (!dismiss || timer.current !== undefined) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      dismiss();
+      return;
+    }
+    setLeaving(true);
+    timer.current = setTimeout(() => {
+      timer.current = undefined;
+      setLeaving(false);
+      dismiss();
+    }, 250);
+  };
+  return <div className="live-navigation" style={style}>
+    <div className={dismiss && !leaving ? "live-underlay live-navigation-underlay" : "live-underlay"} inert={Boolean(dismiss)}>
+      {underlay}
+    </div>
+    {dismiss && <div className={leaving ? "live-nav-front live-nav-leaving" : "live-nav-front"} inert={leaving}>
+      {destination(back)}
+    </div>}
+  </div>;
+}
+
 function RenderInteractive({ node, assets, perform, afterButton, navigationBack }: {
   node: WebView;
   assets: ReadonlyMap<string, Blob>;
@@ -159,24 +191,19 @@ function RenderInteractive({ node, assets, perform, afterButton, navigationBack 
     case "ToolbarItem": return <div className="live-toolbar" style={style}>{children}</div>;
     case "Root": return <div className="live-root" style={style}>{children}</div>;
     case "navigationDestination": {
-      const active = Boolean(node.dismiss);
-      const back = node.dismiss ? () => perform(node.dismiss!) : navigationBack;
       const destination = node.children[1];
-      const screen = active ? destination : node.children[0];
-      const title = word(navigationSetting(screen, "navigationTitle"));
-      const showBack = navigationSetting(screen, "navigationBarBackButtonHidden") !== true;
+      const title = word(navigationSetting(destination, "navigationTitle"));
+      const showBack = navigationSetting(destination, "navigationBarBackButtonHidden") !== true;
       const underlayTitle = word(navigationSetting(node.children[0], "navigationTitle") ?? node.settings.get("navigationTitle"));
-      return <div className="live-navigation" style={style}>
-        <div className={active ? "live-underlay live-navigation-underlay" : "live-underlay"} inert={active}>
-          <NavigationPage title={underlayTitle} back={navigationBack}
+      const dismiss = node.dismiss;
+      return <NavigationSurface style={style} dismiss={dismiss ? () => perform(dismiss) : undefined}
+        underlay={<NavigationPage title={underlayTitle} back={navigationBack}
             showBack={navigationSetting(node.children[0], "navigationBarBackButtonHidden") !== true}>
             {children[0]}
-          </NavigationPage>
-        </div>
-        {active && (destination?.name === "navigationDestination" ?
+          </NavigationPage>}
+        destination={(back) => destination?.name === "navigationDestination" ?
           <RenderInteractive node={destination} assets={assets} perform={perform} navigationBack={back} /> :
-          <NavigationPage title={title} back={back} showBack={showBack}>{children.slice(1)}</NavigationPage>)}
-      </div>;
+          <NavigationPage title={title} back={back} showBack={showBack}>{children.slice(1)}</NavigationPage>} />;
     }
     case "sheet": {
       const content = node.children[1];

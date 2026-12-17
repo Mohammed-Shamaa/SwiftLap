@@ -1,16 +1,9 @@
-import { devices, expect, test, type APIRequestContext } from "@playwright/test";
+import { devices, expect, test } from "@playwright/test";
+import { verifyDeployment } from "./deployment";
 
 const folder = process.env.SWIFTLAB_CITYHOP_DIR;
 test.skip(!folder, "Set SWIFTLAB_CITYHOP_DIR to the extracted CityHop folder.");
 test.use({ ...devices["iPhone 17 Pro Max"], browserName: "webkit", channel: undefined });
-
-async function verifyDeployment(request: APIRequestContext) {
-  const commit = process.env.SWIFTLAB_EXPECTED_COMMIT;
-  if (!commit) return;
-  const response = await request.get("/api/deployment", { headers: { "Cache-Control": "no-cache" } });
-  expect(response.ok()).toBe(true);
-  expect(await response.json()).toEqual({ commit, branch: "main" });
-}
 
 test("CityHop works on iPhone WebKit with scrolling, back gestures and sheet taps", async ({ page }) => {
   test.setTimeout(180_000);

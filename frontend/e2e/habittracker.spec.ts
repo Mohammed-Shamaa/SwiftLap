@@ -1,10 +1,13 @@
-import { expect, test } from "@playwright/test";
+import { devices, expect, test } from "@playwright/test";
+import { verifyDeployment } from "./deployment";
 
 const folder = process.env.SWIFTLAB_HABITTRACKER_DIR;
 test.skip(!folder, "Set SWIFTLAB_HABITTRACKER_DIR to the original HabitTracker folder.");
-test.use({ viewport: { width: 1440, height: 1000 }, hasTouch: true });
+test.use({ ...devices["iPhone 17 Pro Max"], browserName: "webkit", channel: undefined });
 
-test("imports the original HabitTracker, adds and counts habits, restores them and deletes", async ({ page, context }) => {
+test("imports the original HabitTracker, adds and counts habits, restores them and deletes", async ({ page }) => {
+  test.setTimeout(180_000);
+  await verifyDeployment(page.request);
   const chooser = page.waitForEvent("filechooser");
   await page.goto("/");
   await page.getByRole("button", { name: "Open Folder", exact: true }).first().click();
@@ -26,12 +29,13 @@ test("imports the original HabitTracker, adds and counts habits, restores them a
   const box = (await row.boundingBox())!;
   const x = box.x + box.width / 2;
   const y = box.y + box.height / 2;
-  const cdp = await context.newCDPSession(page);
-  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+  const point = { identifier: 1, clientX: x, clientY: y };
+  await row.dispatchEvent("touchstart", { touches: [point], targetTouches: [point], changedTouches: [point] });
   for (let step = 1; step <= 5; step++) {
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x + step * 13, y }] });
+    const moved = { ...point, clientX: x + step * 13 };
+    await row.dispatchEvent("touchmove", { touches: [moved], targetTouches: [moved], changedTouches: [moved] });
   }
-  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await row.dispatchEvent("touchend", { touches: [], targetTouches: [], changedTouches: [{ ...point, clientX: x + 65 }] });
   await phone.getByRole("button", { name: "Increase", exact: true }).tap();
   await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith("swiftlab-app:")).flatMap(key => JSON.parse(localStorage.getItem(key) ?? "[]"))[0]?.count)).toBe(2);
   await page.reload();
@@ -51,4 +55,5 @@ test("imports the original HabitTracker, adds and counts habits, restores them a
   await page.getByRole("button", { name: /HabitTracker.*Open project/ }).click();
   await expect(phone.getByRole("button", { name: "New Habit" })).toBeVisible();
   await expect(phone.getByText("Read books", { exact: true })).toHaveCount(0);
+  await verifyDeployment(page.request);
 });

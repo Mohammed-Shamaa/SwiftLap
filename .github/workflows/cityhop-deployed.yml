@@ -70,15 +70,18 @@ jobs:
         if: steps.deployment.outputs.test == 'true'
         working-directory: frontend
         run: npx playwright install --with-deps webkit
-      - name: Extract CityHop
+      - name: Extract CityHop and HabitTracker
         if: steps.deployment.outputs.test == 'true'
         working-directory: frontend
-        run: unzip -q e2e/fixtures/CityHop.zip -d "$RUNNER_TEMP/cityhop"
-      - name: Verify CityHop on the deployed main commit
+        run: |
+          unzip -q e2e/fixtures/CityHop.zip -d "$RUNNER_TEMP/cityhop"
+          unzip -q e2e/fixtures/HabitTracker.zip -d "$RUNNER_TEMP/habittracker"
+      - name: Verify CityHop and HabitTracker on the deployed main commit
         if: steps.deployment.outputs.test == 'true'
         working-directory: frontend
-        run: npm run test:e2e -- cityhop-webkit.spec.ts --workers=1 --forbid-only
+        run: npm run test:e2e -- cityhop-webkit.spec.ts habittracker.spec.ts --workers=1 --forbid-only
         env:
           SWIFTLAB_WEB_URL: https://swift-lap.vercel.app
           SWIFTLAB_EXPECTED_COMMIT: ${{ github.event.sha }}
           SWIFTLAB_CITYHOP_DIR: ${{ runner.temp }}/cityhop/CityHop
+          SWIFTLAB_HABITTRACKER_DIR: ${{ runner.temp }}/habittracker/HabitTracker

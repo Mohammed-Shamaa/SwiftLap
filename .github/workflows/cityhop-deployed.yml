@@ -39,7 +39,8 @@ jobs:
                 const response = await fetch(`${url}/api/deployment`, {
                   cache: 'no-store', signal: AbortSignal.timeout(10_000),
                 });
-                if (response.ok()) {
+                core.info(`Deployment metadata HTTP ${response.status}`);
+                if (response.ok) {
                   const deployed = await response.json();
                   if (deployed.commit === expected && deployed.branch === 'main') {
                     core.setOutput('test', 'true');

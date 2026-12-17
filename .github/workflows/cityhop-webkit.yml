@@ -17,8 +17,6 @@ jobs:
     defaults:
       run:
         working-directory: frontend
-    env:
-      SWIFTLAB_CITYHOP_DIR: ${{ runner.temp }}/cityhop/CityHop
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -36,3 +34,5 @@ jobs:
           VERCEL: "1"
       - name: Verify Open Folder, 32 stops, scrolling, back and Done
         run: npm run test:e2e -- --config playwright.cityhop.config.ts
+        env:
+          SWIFTLAB_CITYHOP_DIR: ${{ runner.temp }}/cityhop/CityHop

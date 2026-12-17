@@ -1,0 +1,83 @@
+name: CityHop deployed WebKit
+
+on:
+  status:
+
+permissions:
+  contents: read
+
+jobs:
+  cityhop-deployed:
+    if: >-
+      github.event.repository.private == false &&
+      github.event.state == 'success' &&
+      github.event.context == 'Vercel' &&
+      startsWith(github.event.target_url, 'https://vercel.com/mohammed-shamaas-projects/swift-lap/')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Match the successful Vercel deployment to main
+        id: deployment
+        uses: actions/github-script@v8
+        env:
+          EXPECTED_COMMIT: ${{ github.event.sha }}
+        with:
+          script: |
+            const expected = process.env.EXPECTED_COMMIT;
+            if (!/^[a-f0-9]{40}$/.test(expected ?? '')) {
+              throw new Error('Vercel status has no valid commit SHA');
+            }
+            core.setOutput('test', 'false');
+            const url = 'https://swift-lap.vercel.app';
+            for (let attempt = 0; attempt < 36; attempt++) {
+              const main = await github.rest.repos.getBranch({ ...context.repo, branch: 'main' });
+              if (main.data.commit.sha !== expected) {
+                core.notice(`Skipping ${expected}: it is no longer the main head`);
+                return;
+              }
+              try {
+                const response = await fetch(`${url}/api/deployment`, {
+                  cache: 'no-store', signal: AbortSignal.timeout(10_000),
+                });
+                if (response.ok()) {
+                  const deployed = await response.json();
+                  if (deployed.commit === expected && deployed.branch === 'main') {
+                    core.setOutput('test', 'true');
+                    core.info(`Testing ${url} at main commit ${expected}`);
+                    return;
+                  }
+                }
+              } catch (error) {
+                core.info(`Waiting for the production alias: ${error.message}`);
+              }
+              await new Promise(resolve => setTimeout(resolve, 5000));
+            }
+            throw new Error(`Production did not report main commit ${expected}`);
+      - uses: actions/checkout@v5
+        if: steps.deployment.outputs.test == 'true'
+        with:
+          ref: ${{ github.event.sha }}
+      - uses: actions/setup-node@v5
+        if: steps.deployment.outputs.test == 'true'
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci
+        if: steps.deployment.outputs.test == 'true'
+        working-directory: frontend
+      - name: Install WebKit on Linux
+        if: steps.deployment.outputs.test == 'true'
+        working-directory: frontend
+        run: npx playwright install --with-deps webkit
+      - name: Extract CityHop
+        if: steps.deployment.outputs.test == 'true'
+        working-directory: frontend
+        run: unzip -q e2e/fixtures/CityHop.zip -d "$RUNNER_TEMP/cityhop"
+      - name: Verify CityHop on the deployed main commit
+        if: steps.deployment.outputs.test == 'true'
+        working-directory: frontend
+        run: npm run test:e2e -- cityhop-webkit.spec.ts --workers=1 --forbid-only
+        env:
+          SWIFTLAB_WEB_URL: https://swift-lap.vercel.app
+          SWIFTLAB_EXPECTED_COMMIT: ${{ github.event.sha }}
+          SWIFTLAB_CITYHOP_DIR: ${{ runner.temp }}/cityhop/CityHop

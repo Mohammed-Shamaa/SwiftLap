@@ -1,12 +1,11 @@
 import { devices, expect, test } from "@playwright/test";
-import { readdir, readFile } from "node:fs/promises";
-import path from "node:path";
 
 const folder = process.env.SWIFTLAB_CITYHOP_DIR;
 test.skip(!folder, "Set SWIFTLAB_CITYHOP_DIR to the extracted CityHop folder.");
 test.use({ ...devices["iPhone 17 Pro Max"], browserName: "webkit", channel: undefined });
 
 test("CityHop works on iPhone WebKit with scrolling, back gestures and sheet taps", async ({ page }) => {
+  test.setTimeout(180_000);
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.addInitScript(() => {
     const animations: string[] = [];
@@ -18,26 +17,9 @@ test("CityHop works on iPhone WebKit with scrolling, back gestures and sheet tap
   const failures: string[] = [];
   page.on("pageerror", (error) => failures.push(error.message));
   await page.goto("/");
-  // The Windows WebKit build cannot reliably read directory-upload handles,
-  // even on a blank HTML page. Keep the project bytes and relative paths intact
-  // and exercise the application's regular input change handler with Files.
-  const entries = await readdir(folder!, { recursive: true, withFileTypes: true });
-  const files = await Promise.all(entries.filter((entry) => entry.isFile()).map(async (entry) => {
-    const filePath = path.join(entry.parentPath, entry.name);
-    return { path: "CityHop/" + path.relative(folder!, filePath).split(path.sep).join("/"),
-      bytes: (await readFile(filePath)).toString("base64") };
-  }));
-  await page.getByLabel("Project folder").evaluate((input: HTMLInputElement, selected) => {
-    const transfer = new DataTransfer();
-    for (const item of selected) {
-      const data = Uint8Array.from(atob(item.bytes), (char) => char.charCodeAt(0));
-      const file = new File([data], item.path.split("/").at(-1)!);
-      Object.defineProperty(file, "webkitRelativePath", { value: item.path });
-      transfer.items.add(file);
-    }
-    input.files = transfer.files;
-    input.dispatchEvent(new Event("change", { bubbles: true }));
-  }, files);
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Open Folder", exact: true }).first().tap();
+  await (await chooser).setFiles(folder!);
   const phone = page.getByRole("region", { name: "Phone preview" });
   await expect(phone.getByText("THE WEEKEND EDIT")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
@@ -76,13 +58,46 @@ test("CityHop works on iPhone WebKit with scrolling, back gestures and sheet tap
   await expect(phone.getByRole("button", { name: /Clocktower Square/ })).toBeVisible();
   expect(page.url()).toBe(url);
   await back.tap();
+  for (const district of ["Old Town", "Waterfront", "Arts District", "Green Belt"]) {
+    await phone.getByRole("button", { name: new RegExp(district) }).tap();
+    const stops = phone.locator(".live-nav-front .live-nav-link");
+    await expect(stops).toHaveCount(8);
+    for (let index = 0; index < 8; index++) {
+      await stops.nth(index).tap();
+      await expect(phone.getByText(/^Suggested stop:/)).toBeVisible();
+      const planned = phone.getByRole("checkbox", { name: "Mark for my visit" });
+      await planned.tap();
+      await expect(phone.getByText("Marked on this screen")).toBeVisible();
+      await planned.tap();
+      await expect(phone.getByText("Marked on this screen")).toHaveCount(0);
+      if (index === 0) {
+        await phone.getByRole("button", { name: "See local travel tips" }).tap();
+        await expect(phone.getByText("Download an offline map before setting out.")).toBeVisible();
+        await back.tap();
+        await expect(phone.getByText(/^Suggested stop:/)).toBeVisible();
+      }
+      await back.tap();
+      await expect(stops).toHaveCount(8);
+    }
+    await back.tap();
+    await expect(phone.getByText("THE WEEKEND EDIT")).toBeVisible();
+  }
+  await phone.getByRole("button", { name: "Local tips and transport" }).tap();
+  await expect(phone.getByText("Download an offline map before setting out.")).toBeVisible();
+  await back.tap();
   await phone.getByRole("button", { name: "Build your itinerary" }).tap();
+  await phone.getByRole("textbox", { name: "Trip name" }).fill("WebKit city walk");
+  await expect(phone.getByText("Current plan: WebKit city walk")).toBeVisible();
+  await expect(phone.getByRole("button", { name: "Remove one stop" })).toBeDisabled();
+  await phone.getByRole("button", { name: "Add a stop" }).tap();
+  await phone.getByRole("button", { name: "Remove one stop" }).tap();
   await phone.getByRole("button", { name: "Add a stop" }).tap();
   await phone.getByRole("button", { name: "Add a stop" }).tap();
   const sheet = phone.getByRole("dialog", { name: "Sheet" });
   for (let attempt = 0; attempt < 2; attempt++) {
     await phone.getByRole("button", { name: "Review itinerary" }).tap();
     await expect(sheet.getByText("Planned stops: 2")).toBeVisible();
+    await expect(sheet.getByText("WebKit city walk", { exact: true })).toBeVisible();
     await sheet.getByRole("button", { name: "Done" }).tap();
     await expect(sheet).toHaveCount(0);
     await expect(phone.getByText("Stops planned: 2")).toBeVisible();

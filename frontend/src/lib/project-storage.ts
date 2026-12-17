@@ -1,4 +1,19 @@
-import type { Project, ProjectSummary } from "./projects";
+import type { Project, ProjectFile, ProjectSummary } from "./projects";
+
+type StoredFile = { path: string; content: string | Blob | ArrayBuffer; mimeType?: string };
+const binaryBuffers = new WeakMap<Blob, Promise<ArrayBuffer>>();
+
+function fileBytes(blob: Blob) {
+  let pending = binaryBuffers.get(blob);
+  if (!pending) {
+    pending = blob.arrayBuffer().catch((error) => {
+      binaryBuffers.delete(blob);
+      throw error;
+    });
+    binaryBuffers.set(blob, pending);
+  }
+  return pending;
+}
 
 const databaseName = "swiftlab-studio";
 const databases = new Map<string, Promise<IDBDatabase>>();
@@ -47,22 +62,30 @@ export async function loadProject(id: string, accountId?: string): Promise<Proje
   const transaction = db.transaction(["summaries", "files"]);
   const [summary, files] = await Promise.all([
     read(transaction.objectStore("summaries").get(id)),
-    read(transaction.objectStore("files").get(id)),
+    read<StoredFile[] | undefined>(transaction.objectStore("files").get(id)),
   ]);
-  if (summary && files) return { ...summary, files };
+  if (summary && files) return { ...summary, files: files.map((file): ProjectFile =>
+    file.content instanceof ArrayBuffer
+      ? { path: file.path, content: new Blob([file.content], { type: file.mimeType ?? "" }) }
+      : { path: file.path, content: file.content }) };
 }
 
 export async function saveProject(project: Project, accountId?: string) {
+  const { files, ...summary } = project;
+  // Materialize binary data before opening the transaction. WebKit can reject
+  // Blob/File serialization in IndexedDB, including files selected by a folder picker.
+  const storedFiles: StoredFile[] = await Promise.all(files.map(async (file) =>
+    typeof file.content === "string" ? file
+      : { path: file.path, content: await fileBytes(file.content), mimeType: file.content.type }));
   const db = await database(accountId);
   const transaction = db.transaction(["summaries", "files"], "readwrite");
-  const { files, ...summary } = project;
   const done = new Promise<void>((resolve, reject) => {
     transaction.oncomplete = () => resolve();
     transaction.onabort = () => reject(transaction.error);
     transaction.onerror = () => reject(transaction.error);
   });
   transaction.objectStore("summaries").put(summary);
-  transaction.objectStore("files").put(files, summary.id);
+  transaction.objectStore("files").put(storedFiles, summary.id);
   await done;
 }
 

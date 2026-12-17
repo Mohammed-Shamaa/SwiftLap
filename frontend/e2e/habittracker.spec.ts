@@ -14,6 +14,10 @@ test("imports the original HabitTracker, adds and counts habits, restores them a
   await (await chooser).setFiles(folder!);
   const phone = page.getByRole("region", { name: "Phone preview" });
   await expect(phone.getByRole("button", { name: "New Habit" })).toBeVisible();
+  await expect.poll(async () => {
+    const errors = await page.locator(".project-error").allTextContents();
+    return errors.length ? errors.join("\n") : page.locator(".saved").textContent();
+  }).toBe("Saved locally");
   await phone.getByRole("button", { name: "New Habit" }).tap();
   let sheet = phone.getByRole("dialog", { name: "Sheet" });
   await sheet.getByRole("textbox", { name: "Habit Name" }).fill("Read books");

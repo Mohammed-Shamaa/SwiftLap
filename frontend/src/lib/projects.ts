@@ -37,16 +37,16 @@ export function newProject(name: string, source = initialSource): Project {
 }
 
 async function importFile(file: File, path: string): Promise<ProjectFile> {
+  const buffer = await file.arrayBuffer();
   if (file.size <= editorFileLimit) {
     try {
-      const buffer = await file.arrayBuffer();
       const content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(buffer);
       if (!content.includes("\0")) return { path, content };
     } catch (error) {
       if (!(error instanceof TypeError)) throw error;
     }
   }
-  return { path, content: file };
+  return { path, content: new Blob([buffer], { type: file.type }) };
 }
 
 export async function importFolder(selected: File[]): Promise<Project> {

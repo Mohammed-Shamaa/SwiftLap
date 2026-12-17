@@ -88,7 +88,7 @@ export default function Projects({ storage = localStorageAdapter, accountId, Acc
           });
         }
         setSaved("Storage unavailable");
-        if (accountId) setError(failure instanceof Error ? failure.message : "Could not save this project.");
+        setError(failure instanceof Error ? failure.message : String(failure ?? "Could not save this project."));
       }
       return false;
     });

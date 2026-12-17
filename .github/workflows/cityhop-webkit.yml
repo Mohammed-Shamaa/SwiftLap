@@ -37,5 +37,6 @@ jobs:
       - name: Verify CityHop navigation and HabitTracker persistence
         run: npm run test:e2e -- --config playwright.cityhop.config.ts
         env:
+          SWIFTLAB_PREVIEW_BROWSER: webkit
           SWIFTLAB_CITYHOP_DIR: ${{ runner.temp }}/cityhop/CityHop
           SWIFTLAB_HABITTRACKER_DIR: ${{ runner.temp }}/habittracker/HabitTracker

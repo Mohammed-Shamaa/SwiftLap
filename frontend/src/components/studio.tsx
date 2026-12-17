@@ -1,5 +1,7 @@
 "use client";
 
+import { swiftPreviewSources } from "@/lib/swift-preview-sources";
+
 import { strFromU8 } from "fflate";
 import Editor, { loader, type OnMount } from "@monaco-editor/react";
 import { BatteryFull, Braces, ChevronDown, CircleAlert, CodeXml, Download, FilePlus2, FolderOpen, List, Play, Plus, Radio, Signal, Smartphone, Sparkles, Wifi, X } from "lucide-react";
@@ -235,12 +237,13 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
         }
       }
       setConsoleMode(false);
+      const previewFiles = swiftPreviewSources(files);
       const entryType = /\bstruct\s+(\w+)\s*:\s*(?:SwiftUI\.)?View\b/.exec(source)?.[1];
-      if (entryType && files.some(({ source }) => /@StateObject\b|@ObservedObject\b|\b(?:NavigationStack|NavigationLink|ScrollView|ForEach|LazyVStack|LazyHStack|List|Section|Group|Form|Toggle|TextField|SecureField)\s*[{(]/.test(source))) {
+      if (entryType && previewFiles.some(({ source }) => /@StateObject\b|@ObservedObject\b|\b(?:NavigationStack|NavigationLink|ScrollView|ForEach|LazyVStack|LazyHStack|LazyVGrid|TabView|Picker|Slider|Stepper|ProgressView|List|Section|Group|Form|Toggle|TextField|SecureField)\s*[{(]/.test(source))) {
         try {
           const { SwiftWebRuntime } = await import("@/lib/swift-web-runtime");
           if (controller.signal.aborted) return;
-          const runtime = new SwiftWebRuntime(files.map((file) => file.source), entryType, {
+          const runtime = new SwiftWebRuntime(previewFiles.map((file) => file.source), entryType, {
             getItem: (key) => localStorage.getItem(`swiftlab-app:${workspace.id}:${key}`),
             setItem: (key, value) => localStorage.setItem(`swiftlab-app:${workspace.id}:${key}`, value),
           });

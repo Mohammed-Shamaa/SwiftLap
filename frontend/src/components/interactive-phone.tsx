@@ -57,6 +57,7 @@ function visualStyle(node: WebView): CSSProperties {
     color: word(settings.get("foregroundStyle")) ?? word(settings.get("tint")),
     backgroundColor: word(settings.get("background")),
     borderRadius: n("cornerRadius"),
+    opacity: n("opacity"),
     objectFit: settings.get("objectFit") === "cover" ? "cover" : settings.get("objectFit") === "contain" ? "contain" : undefined,
   };
 }
@@ -200,6 +201,70 @@ function RenderInteractive({ node, assets, perform, afterButton, navigationBack 
   );
   const children = node.children.map((item, index) => child(item, index));
   switch (node.name) {
+    case "TabView": return <div className="live-tabs" style={style}>
+      {node.children.map((item, index) => {
+        const selected = node.input?.value === node.options?.[index]?.value;
+        return <div key={index} role="tabpanel" aria-label={node.options?.[index]?.title}
+          className="live-tab-panel" hidden={!selected} inert={!selected} style={selected ? undefined : { display: "none" }}>
+          {child(item, index)}
+        </div>;
+      })}
+      <div className="live-tab-bar" role="tablist" aria-label="App sections">
+        {node.options?.map((option, index) => <button key={index} type="button" role="tab"
+          aria-selected={node.input?.value === option.value} tabIndex={node.input?.value === option.value ? 0 : -1}
+          onClick={() => perform(() => node.input?.update(option.value))}
+          onKeyDown={event => {
+            if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+            event.preventDefault();
+            const count = node.options!.length;
+            const next = event.key === "Home" ? 0 : event.key === "End" ? count - 1
+              : (index + (event.key === "ArrowLeft" ? -1 : 1) + count) % count;
+            perform(() => node.input?.update(node.options![next].value));
+            event.currentTarget.parentElement?.querySelectorAll("button")[next]?.focus();
+          }}>{option.title}</button>)}
+      </div>
+    </div>;
+    case "Picker": {
+      const segmented = word(node.settings.get("pickerStyle")) === "segmented";
+      const title = word(node.settings.get("accessibilityLabel")) ?? node.text;
+      return segmented ? <div className="live-segments" role="radiogroup" aria-label={title} style={style}>
+        {node.options?.map((option, index) => <label key={index}>
+          <input type="radio" name={title} aria-label={option.title} checked={option.value === node.input?.value}
+            disabled={node.settings.get("disabled") === true} onChange={() => perform(() => node.input?.update(option.value))} />
+          <span>{option.title}</span>
+        </label>)}
+      </div> : <label className="live-picker" style={style}><span>{node.text}</span>
+        <select aria-label={title} disabled={node.settings.get("disabled") === true}
+          value={node.options?.findIndex(option => option.value === node.input?.value) ?? -1}
+          onChange={event => {
+            const option = node.options?.[Number(event.currentTarget.value)];
+            if (option) perform(() => node.input?.update(option.value));
+          }}>{node.options?.map((option, index) => <option key={index} value={index}>{option.title}</option>)}</select>
+      </label>;
+    }
+    case "Slider": return <label className="live-slider" style={style}>
+      <span>{children.length ? children : node.text}</span>
+      <input type="range" aria-label={word(node.settings.get("accessibilityLabel")) ?? node.text}
+        disabled={node.settings.get("disabled") === true} min={Number(node.settings.get("min"))} max={Number(node.settings.get("max"))}
+        step={Number(node.settings.get("step")) || "any"} value={Number(node.input?.value)}
+        onChange={event => { const value = event.currentTarget.valueAsNumber; perform(() => node.input?.update(value)); }} />
+    </label>;
+    case "Stepper": return <div className="live-stepper" style={style}>
+      <span>{children.length ? children : node.text}</span><div>
+        {[-1, 1].map(direction => <button key={direction} type="button"
+          aria-label={`${direction < 0 ? "Decrease" : "Increase"} ${word(node.settings.get("accessibilityLabel")) ?? node.text}`}
+          disabled={node.settings.get("disabled") === true || (direction < 0
+            ? Number(node.input?.value) <= Number(node.settings.get("min")) : Number(node.input?.value) >= Number(node.settings.get("max")))}
+          onClick={() => perform(() => node.input?.update(Number(node.input?.value) + direction * Number(node.settings.get("step"))))}>
+          {direction < 0 ? "−" : "+"}
+        </button>)}
+      </div>
+    </div>;
+    case "ProgressView": return <label className="live-progress" style={style}><span>{node.text}</span>
+      <progress aria-label={word(node.settings.get("accessibilityLabel")) ?? node.text} max={1}
+        value={node.settings.has("progress") ? Number(node.settings.get("progress")) : undefined} />
+    </label>;
+    case "LazyVGrid": return <div className="live-grid" style={{ ...style, gridTemplateColumns: word(node.settings.get("gridColumns")) }}>{children}</div>;
     case "ForEach": return <>{children}</>;
     case "swipeActions": return <SwipeRow leading={word(node.settings.get("edge")) === "leading"}
       actions={children.slice(1)}>{children[0]}</SwipeRow>;

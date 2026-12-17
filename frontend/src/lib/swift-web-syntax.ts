@@ -35,13 +35,13 @@ export type SwiftProgram = {
 };
 
 const precedence = new Map([
-  ["=", 1], ["+=", 1], ["-=", 1], ["?", 2], ["??", 3], ["==", 4], ["!=", 4],
-  [">", 5], ["<", 5], [">=", 5], ["<=", 5], ["...", 6], ["..<", 6],
-  ["+", 7], ["-", 7], ["*", 8], ["/", 8], ["%", 8],
+  ["=", 1], ["+=", 1], ["-=", 1], ["?", 2], ["||", 3], ["&&", 4], ["??", 5], ["==", 6], ["!=", 6],
+  [">", 7], ["<", 7], [">=", 7], ["<=", 7], ["...", 8], ["..<", 8],
+  ["+", 9], ["-", 9], ["*", 10], ["/", 10], ["%", 10],
 ]);
 const modifiers = new Set(["private", "fileprivate", "public", "internal", "final", "static", "mutating"]);
 const identifier = /^[A-Za-z_$][\w$]*$/;
-const tokenPattern = /\/\/[^\r\n]*|\/[\*][\s\S]*?\*\/|"(?:[^"\\]|\\.)*"|\\\.[A-Za-z_]\w*|\$?[A-Za-z_][\w$]*|\$\d+|\d+(?:\.\d+)?|\.\.\.|\.\.<|\?\?|==|!=|>=|<=|\+=|-=|->|\r?\n|[^\S\r\n]+|[{}()\[\].,:;?=!+\-*/%<>@#]/gy;
+const tokenPattern = /\/\/[^\r\n]*|\/[\*][\s\S]*?\*\/|"(?:[^"\\]|\\.)*"|\\\.[A-Za-z_]\w*|\$?[A-Za-z_][\w$]*|\$\d+|\d+(?:\.\d+)?|\.\.\.|\.\.<|\?\?|&&|\|\||==|!=|>=|<=|\+=|-=|->|\r?\n|[^\S\r\n]+|[{}()\[\].,:;?=!+\-*/%<>@#]/gy;
 
 function lex(source: string) {
   const scanner = new RegExp(tokenPattern);
@@ -306,7 +306,7 @@ class Parser {
     if (token === "try") {
       this.take();
       this.need("?");
-      return { kind: "try", value: this.expression(9, false) };
+      return { kind: "try", value: this.expression(11, false) };
     }
     if (token === "{") return this.closure();
     this.take();
@@ -320,7 +320,8 @@ class Parser {
     if (token.startsWith('"')) return { kind: "string", source: token.slice(1, -1) };
     if (token.startsWith("\\.")) return { kind: "member", name: token.slice(2) };
     if (/^\d/.test(token)) return { kind: "literal", value: Number(token) };
-    if (token === "-") return { kind: "binary", operator: "-", left: { kind: "literal", value: 0 }, right: this.expression(9) };
+    if (token === "-") return { kind: "binary", operator: "-", left: { kind: "literal", value: 0 }, right: this.expression(11) };
+    if (token === "!") return { kind: "binary", operator: "==", left: this.expression(11), right: { kind: "literal", value: false } };
     if (token === "true" || token === "false" || token === "nil") {
       return { kind: "literal", value: token === "nil" ? null : token === "true" };
     }

@@ -79,9 +79,10 @@ jobs:
       - name: Verify CityHop and HabitTracker on the deployed main commit
         if: steps.deployment.outputs.test == 'true'
         working-directory: frontend
-        run: npm run test:e2e -- cityhop-webkit.spec.ts habittracker.spec.ts --workers=1 --forbid-only
+        run: npm run test:e2e -- cityhop-webkit.spec.ts habittracker.spec.ts trailboard.spec.ts --workers=1 --forbid-only
         env:
           SWIFTLAB_WEB_URL: https://swift-lap.vercel.app
+          SWIFTLAB_PREVIEW_BROWSER: webkit
           SWIFTLAB_EXPECTED_COMMIT: ${{ github.event.sha }}
           SWIFTLAB_CITYHOP_DIR: ${{ runner.temp }}/cityhop/CityHop
           SWIFTLAB_HABITTRACKER_DIR: ${{ runner.temp }}/habittracker/HabitTracker

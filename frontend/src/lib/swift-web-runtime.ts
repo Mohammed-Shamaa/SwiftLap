@@ -1,7 +1,7 @@
-import { parseSwiftDeclarations, parseSwiftExpression, parseSwiftProgram, type Declaration, type Expression, type Statement } from "./swift-web-syntax";
+import { parseSwiftExpression, parseSwiftProgram, type Declaration, type Expression, type Statement } from "./swift-web-syntax";
 
 type Primitive = string | number | boolean | null;
-type Value = Primitive | Value[] | Instance | TypeValue | EnumValue | Binding | Callable | WebView | { kind: "range"; start: number; end: number; inclusive: boolean };
+type Value = Primitive | Value[] | Instance | TypeValue | EnumValue | Binding | Callable | WebView | { kind: "range"; start: number; end: number; inclusive: boolean } | { kind: "grid"; mode: string; size: number };
 type Callable = (args: EvaluatedArgument[], key: string, dismiss?: () => void) => Value;
 type EvaluatedArgument = { label?: string; value: Value };
 type Scope = { values: Map<string, Value>; parent?: Scope; dismiss?: () => void };
@@ -25,19 +25,20 @@ export type WebView = {
   children: WebView[];
   settings: Map<string, StyleValue>;
   action?: () => void;
-  input?: { value: string | boolean; update: (value: string | boolean) => void };
+  input?: { value: string | boolean | number; update: (value: string | boolean | number) => void };
+  options?: { title: string; value: string | number }[];
   dismiss?: () => void;
   message?: WebView[];
   remove?: () => void;
 };
 
 const stackAliases: Record<string, string> = { LazyVStack: "VStack", LazyHStack: "HStack", Group: "VStack" };
-const primitives = new Set([...Object.keys(stackAliases), "NavigationLink", "List", "Form", "Section", "Text", "TextField", "SecureField", "Toggle", "Button", "Image", "VStack", "HStack", "ZStack", "ScrollView", "Spacer", "Divider", "Rectangle", "Color", "ToolbarItem", "Label", "EditButton"]);
-const types = new Set(["Decimal", "Color", "NumberFormatter", "NSDecimalNumber", "Locale", "RoundedRectangle", "UUID", "Array", "JSONEncoder", "JSONDecoder", "UserDefaults"]);
+const primitives = new Set([...Object.keys(stackAliases), "TabView", "Picker", "Slider", "Stepper", "ProgressView", "LazyVGrid", "NavigationLink", "List", "Form", "Section", "Text", "TextField", "SecureField", "Toggle", "Button", "Image", "VStack", "HStack", "ZStack", "ScrollView", "Spacer", "Divider", "Rectangle", "Color", "ToolbarItem", "Label", "EditButton"]);
+const types = new Set(["String", "Int", "Double", "Float", "GridItem", "Decimal", "Color", "NumberFormatter", "NSDecimalNumber", "Locale", "RoundedRectangle", "UUID", "Array", "JSONEncoder", "JSONDecoder", "UserDefaults"]);
 const colors: Record<string, string> = {
   white: "#fff", black: "#161421", clear: "transparent", primary: "#242135", gray: "#686779",
   green: "#198048", blue: "#006ee6", orange: "#bd4b00", red: "#c92a34", indigo: "#5145cd",
-  secondary: "#686779",
+  secondary: "#686779", purple: "#8752c7", pink: "#cf3979", yellow: "#dbc228", mint: "#37ad95", teal: "#198d95", cyan: "#258caf", brown: "#8b664b",
 };
 const localState = new Set(["State", "StateObject"]);
 const currency = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
@@ -121,7 +122,7 @@ export class SwiftWebRuntime {
   private readonly global = scope();
   private readonly interpolations = new Map<string, Expression>();
   private readonly activeState = new Set<string>();
-  private readonly consoleFunctions = new Map<string, { parameters: string[]; body: Statement[] }>();
+  private readonly consoleFunctions = new Map<string, { parameters: string[]; defaults?: (Expression | undefined)[]; body: Statement[] }>();
   private readonly navigationPaths = new Map<string, string[]>();
   private navigationFrame?: NavigationFrame;
   private consoleOutput: string[] = [];
@@ -132,13 +133,34 @@ export class SwiftWebRuntime {
 
   constructor(sources: string[], private readonly entry: string,
     private readonly storage?: { getItem: (key: string) => string | null; setItem: (key: string, value: string) => void }) {
-    if (sources.length > 128 || sources.reduce((total, source) => total + source.length, 0) > 512_000) {
-      throw new Error("This interactive Swift preview exceeds its source limit");
+    if (sources.length > 512 || sources.reduce((total, source) => total + source.length, 0) > 2 * 1024 * 1024) {
+      throw new Error("Interactive previews support up to 512 Swift files and 2 MiB of Swift source.");
     }
-    for (const declaration of parseSwiftDeclarations(sources)) {
+    const programs = sources.map(source => parseSwiftProgram(source, false));
+    for (const program of programs) for (const [name, fn] of program.functions) {
+      if (this.consoleFunctions.has(name)) throw new Error(`Duplicate Swift function '${name}'`);
+      this.consoleFunctions.set(name, fn);
+    }
+    for (const declaration of programs.flatMap(program => program.declarations)) {
       const declarations = declaration.kind === "extension" ? this.extensions : this.declarations;
-      if (declarations.has(declaration.name)) throw new Error(`Duplicate declaration '${declaration.name}'`);
+      const previous = declarations.get(declaration.name);
+      if (previous && declaration.kind === "extension") {
+        previous.properties.push(...declaration.properties);
+        for (const [name, fn] of declaration.methods) {
+          if (previous.methods.has(name)) throw new Error(`Duplicate extension method '${name}'`);
+          previous.methods.set(name, fn);
+        }
+        continue;
+      }
+      if (previous) throw new Error(`Duplicate declaration '${declaration.name}'`);
       declarations.set(declaration.name, declaration);
+    }
+    for (const [name, extension] of this.extensions) {
+      const declaration = this.declarations.get(name);
+      if (declaration) {
+        declaration.properties.push(...extension.properties);
+        for (const [method, fn] of extension.methods) declaration.methods.set(method, fn);
+      }
     }
   }
 
@@ -213,7 +235,9 @@ export class SwiftWebRuntime {
     if (this.consoleFunctions.has(name)) return (args, key) => {
       const fn = this.consoleFunctions.get(name)!;
       const local = scope(this.global);
-      fn.parameters.forEach((param, index) => local.values.set(param, args[index]?.value ?? null));
+      fn.parameters.forEach((param, index) => local.values.set(param,
+        args.find(arg => arg.label === param)?.value ?? args[index]?.value ??
+        (fn.defaults?.[index] ? this.evaluate(fn.defaults[index]!, local, key + "/default") : null)));
       const outcome = this.statements(fn.body, local, key);
       return "returned" in outcome ? outcome.returned : outcome.values.at(-1) ?? null;
     };
@@ -348,10 +372,17 @@ export class SwiftWebRuntime {
           return null;
         }
         const target = this.evaluate(expression.callee, environment, key + "/callee");
-        const args = expression.args.map(({ label, value }, i) => ({ label, value: this.evaluate(value, environment, `${key}/arg${i}`) }));
+        const lazyDestination = expression.callee.kind === "name" && expression.callee.name === "NavigationLink";
+        const args = expression.args.map(({ label, value }, i) => ({ label, value:
+          lazyDestination && label === "destination"
+            ? ((_args, callKey, dismiss) => this.evaluate(value, scope(environment, dismiss), callKey)) as Callable
+            : this.evaluate(value, environment, `${key}/arg${i}`) }));
         if (kind(target, "type")) return this.construct(target.name, args, key, environment.dismiss);
         if (kind(target, "enum")) {
           if (target.name === "height" || target.name === "system") return args.map(({ value }) => value);
+          if (["flexible", "fixed", "adaptive"].includes(target.name)) return {
+            kind: "grid", mode: target.name, size: number(args.find(arg => arg.label === "minimum")?.value ?? args[0]?.value ?? 0),
+          };
           throw new Error(`Unsupported Swift member call '.${target.name}'`);
         }
         return call(target, args, key, environment.dismiss);
@@ -387,11 +418,13 @@ export class SwiftWebRuntime {
     }
     const lhs = this.evaluate(left, environment, key);
     if (operator === "??") return lhs ?? this.evaluate(right, environment, key);
+    if (operator === "&&") return Boolean(lhs) && Boolean(this.evaluate(right, environment, key));
+    if (operator === "||") return Boolean(lhs) || Boolean(this.evaluate(right, environment, key));
     const rhs = this.evaluate(right, environment, key);
     switch (operator) {
       case "==": return lhs === rhs;
       case "!=": return lhs !== rhs;
-      case "+": return number(lhs) + number(rhs);
+      case "+": return typeof lhs === "string" && typeof rhs === "string" ? lhs + rhs : number(lhs) + number(rhs);
       case "-": return number(lhs) - number(rhs);
       case "*": return number(lhs) * number(rhs);
       case "/": return number(number(lhs) / number(rhs));
@@ -409,6 +442,11 @@ export class SwiftWebRuntime {
   private construct(name: string, args: EvaluatedArgument[], key: string, dismiss?: () => void): Value {
     const { positional, named } = evaluateArgs(args);
     switch (name) {
+      case "String": return label(positional[0] ?? "");
+      case "Int": return Math.trunc(number(positional[0] ?? 0));
+      case "Double":
+      case "Float": return number(positional[0] ?? 0);
+      case "GridItem": return positional[0] ?? { kind: "grid", mode: "flexible", size: 0 };
       case "Color":
         if (named.has("red")) return `rgb(${["red", "green", "blue"].map((c) => Math.round(255 * Math.max(0, Math.min(1, number(named.get(c) ?? 0))))).join(" ")})`;
         return this.component(name, args, key);
@@ -495,7 +533,18 @@ export class SwiftWebRuntime {
       if (!kind(instance, "instance")) throw new Error("Expected a Swift object binding");
       return this.reference({ kind: "member", base: { kind: "name", name: "self" }, name }, instance.scope, key);
     }
-    if (kind(value, "view")) return (args, callKey) => this.modifier(value, name, args, callKey);
+    if (kind(value, "view")) return (args, callKey) => {
+      const method = this.extensions.get("View")?.methods.get(name);
+      if (method) {
+        const local = scope(this.global);
+        local.values.set("self", value);
+        method.parameters.forEach((parameter, index) => local.values.set(parameter,
+          args.find(arg => arg.label === parameter)?.value ?? args[index]?.value ??
+          (method.defaults?.[index] ? this.evaluate(method.defaults[index]!, local, callKey) : null)));
+        return this.run(method.body, local, callKey + "/extension/" + name);
+      }
+      return this.modifier(value, name, args, callKey);
+    };
     if (kind(value, "enum") || typeof value === "string" && value.startsWith("rgb(")) {
       if (name === "opacity" || name === "ignoresSafeArea") return () => value;
     }
@@ -545,6 +594,16 @@ export class SwiftWebRuntime {
       }
     }
     if (Array.isArray(value)) return this.arrayMember(value, name);
+    if (typeof value === "string") {
+      if (name === "count") return [...value].length;
+      if (name === "isEmpty") return value.length === 0;
+      if (name === "lowercased") return () => value.toLowerCase();
+      if (name === "uppercased") return () => value.toUpperCase();
+      if (name === "contains" || name === "localizedCaseInsensitiveContains") return args => {
+        const search = label(args[0]?.value ?? "");
+        return name === "contains" ? value.includes(search) : value.toLowerCase().includes(search.toLowerCase());
+      };
+    }
     if (typeof value === "boolean" && name === "toggle") throw new Error("Toggle requires a mutable Swift property");
     throw new Error(`Unsupported Swift property '${name}'`);
   }
@@ -567,6 +626,18 @@ export class SwiftWebRuntime {
       return null;
     };
     if (name === "isEmpty") return array.length === 0;
+    if (name === "map") return (args, key) => array.map((value, index) => call(args[0]?.value ?? null, [{ value }], key + "/map" + index));
+    if (name === "filter") return (args, key) => array.filter((value, index) => Boolean(call(args[0]?.value ?? null, [{ value }], key + "/filter" + index)));
+    if (name === "reversed") return () => [...array].reverse();
+    if (name === "prefix" || name === "suffix") return args => {
+      const count = Math.max(0, Math.trunc(number(args[0]?.value ?? 0)));
+      return name === "prefix" ? array.slice(0, count) : count ? array.slice(-count) : [];
+    };
+    if (name === "sorted") return (args, key) => [...array].sort((a, b) => {
+      if (typeof args[0]?.value === "function") return call(args[0].value, [{ value: a }, { value: b }], key) ? -1
+        : call(args[0].value, [{ value: b }, { value: a }], key) ? 1 : 0;
+      return typeof a === "number" && typeof b === "number" ? a - b : label(a).localeCompare(label(b));
+    });
     if (name === "append") return (args) => {
       if (array.length >= 256) throw new Error("The Swift array exceeds its preview limit");
       array.push(args[0]?.value ?? null);
@@ -605,6 +676,32 @@ export class SwiftWebRuntime {
 
   private component(name: string, args: EvaluatedArgument[], key: string): Value {
     const { positional, named } = evaluateArgs(args);
+    if (name === "TabView" || name === "Picker") {
+      const content = positional.find(value => typeof value === "function");
+      const flatten = (node: WebView): WebView[] => node.name === "ForEach" ? node.children.flatMap(flatten) : [node];
+      const children = views(call(content ?? null, [], key + "/children")).flatMap(flatten);
+      const result = view(name, children);
+      const text = (node: WebView): string => node.text ?? node.children.map(text).join(" ");
+      result.text = typeof positional[0] === "string" ? positional[0] : name;
+      result.options = children.map((child, index) => {
+        const tag = child.settings.get("tag") ?? index;
+        if (typeof tag !== "string" && typeof tag !== "number") throw new Error(name + " supports String or numeric selection tags.");
+        return { title: label(child.settings.get("tabTitle") ?? text(child)), value: tag };
+      });
+      const location = JSON.stringify([key, name, "selection"]);
+      this.activeState.add(location);
+      if (!this.state.has(location)) this.state.set(location, result.options[0]?.value ?? 0);
+      const binding = named.get("selection") ?? { kind: "binding", get: () => this.state.get(location) ?? 0,
+        set: (update: Value) => { this.state.set(location, update); } };
+      if (!kind(binding, "binding")) throw new Error(name + " requires a selection binding.");
+      const value = binding.get();
+      if (typeof value !== "string" && typeof value !== "number") throw new Error(name + " selection must be String or numeric.");
+      result.input = { value, update: update => {
+        if (!result.options?.some(option => option.value === update)) throw new Error("Invalid " + name + " selection.");
+        binding.set(update);
+      } };
+      return result;
+    }
     if (name === "NavigationStack" || name === "NavigationView") {
       return this.navigationPage(key, 0, () => views(call(positional[0] ?? null, [], key + "/stack")));
     }
@@ -628,7 +725,42 @@ export class SwiftWebRuntime {
     for (const field of ["spacing", "alignment", "placement"]) {
       if (named.has(field)) result.settings.set(field, setting(named.get(field)!));
     }
-    if (name === "Text") result.text = label(positional[0] ?? "");
+    if (name === "Slider" || name === "Stepper") {
+      const binding = named.get("value") ?? null;
+      if (!kind(binding, "binding") || typeof binding.get() !== "number") throw new Error(name + " requires a numeric value binding.");
+      const range = named.get("in") ?? null;
+      const min = kind(range, "range") ? range.start : name === "Slider" ? 0 : -1_000_000_000;
+      const max = kind(range, "range") ? range.end : name === "Slider" ? 1 : 1_000_000_000;
+      const step = named.has("step") ? number(named.get("step")!) : name === "Stepper" ? 1 : 0;
+      if (min > max || step < 0 || name === "Stepper" && step === 0) throw new Error("Invalid " + name + " range or step.");
+      result.text = typeof positional[0] === "string" ? positional[0] : name;
+      const content = positional.find(value => typeof value === "function");
+      if (content) result.children = views(call(content, [], key + "/label"));
+      for (const [field, value] of Object.entries({ min, max, step })) result.settings.set(field, value);
+      result.input = { value: number(binding.get()), update: update => {
+        let next = Math.max(min, Math.min(max, number(update)));
+        if (step && name === "Slider") next = Math.max(min, Math.min(max, min + Math.round((next - min) / step) * step));
+        binding.set(Number(next.toFixed(8)));
+      } };
+    }
+    else if (name === "ProgressView") {
+      result.text = typeof positional[0] === "string" ? positional[0] : "Progress";
+      if (named.has("value") && named.get("value") !== null) {
+        const total = number(named.get("total") ?? 1);
+        result.settings.set("progress", total > 0 ? Math.max(0, Math.min(1, number(named.get("value")!) / total)) : 0);
+      }
+    }
+    else if (name === "LazyVGrid") {
+      const columns = named.get("columns");
+      if (!Array.isArray(columns) || !columns.length || columns.length > 12) throw new Error("LazyVGrid supports 1 to 12 GridItems.");
+      const track = (column: Value) => kind(column, "grid") && column.mode === "fixed"
+        ? Math.max(1, Math.min(800, column.size)) + "px" : "minmax(0, 1fr)";
+      const first = columns[0];
+      result.settings.set("gridColumns", columns.length === 1 && kind(first, "grid") && first.mode === "adaptive"
+        ? `repeat(auto-fit, minmax(min(100%, ${Math.max(1, Math.min(800, first.size))}px), 1fr))` : columns.map(track).join(" "));
+      result.children = views(call(positional.find(value => typeof value === "function") ?? null, [], key + "/children"));
+    }
+    else if (name === "Text") result.text = label(positional[0] ?? "");
     else if (name === "Label") result.children = [{ ...view("Text"), text: label(positional[0] ?? "") }];
     else if (name === "EditButton") {
       result.name = "Button";
@@ -717,6 +849,15 @@ export class SwiftWebRuntime {
       return result;
     }
     switch (name) {
+      case "tag": field(first); break;
+      case "tabItem": {
+        const title = (node: WebView): string => node.text ?? node.children.map(title).join(" ");
+        node.settings.set("tabTitle", views(call(first, [], key + "/tabItem")).map(title).join(" "));
+        break;
+      }
+      case "pickerStyle": field(first); break;
+      case "bold": node.settings.set("fontWeight", "bold"); break;
+      case "opacity": node.settings.set("opacity", Math.max(0, Math.min(1, number(first)))); break;
       case "padding":
         node.settings.set(`padding:${kind(first, "enum") ? first.name : "all"}`,
           number(kind(first, "enum") ? positional[1] ?? 16 : first ?? 16));

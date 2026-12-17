@@ -86,7 +86,13 @@ Spacing, padding and corner radius use integer values from 0 to 400. Fonts suppo
 
 An entry view that declares `@StateObject` uses the browser interpreter. This path reads the selected project sources and interprets a bounded subset of Swift declarations, expressions, SwiftUI views and actions. It supports named raster images in `.xcassets`, observed objects, state bindings, button labels, `ForEach`, sheets, navigation destinations, and alerts used by the Campus Café flow. Pressing **Run** starts a fresh session. Images stay in the browser, and app code has no access to browser, filesystem, or network APIs through the interpreter.
 
-The interactive path allows up to 32 Swift files and 128,000 source characters. Unsupported types, methods, expressions and modifiers are surfaced in the preview. Cart changes are session state, and button actions follow the supplied project's source, including empty confirmation handlers.
+The interactive path allows up to 512 Swift files and 2 MiB of Swift source, with a bounded execution budget. `NavigationLink(destination:)` evaluates the destination when opened, so a large catalogue does not build every detail screen before navigation. Unsupported types, methods, expressions and modifiers return diagnostics. App interactions remain session state unless the app explicitly saves through the supported UserDefaults adapter.
+
+The browser interpreter also supports `TabView` (String or numeric selection tags), menu and segmented `Picker`, bound `Slider` and `Stepper`, determinate/indeterminate `ProgressView`, and `LazyVGrid` with flexible, fixed, or adaptive GridItems. Inactive tabs retain their view state and scroll containers. Layouts approximate SwiftUI in HTML; grids currently render their items eagerly. Native iOS behavior and full SwiftUI coverage are outside this browser runtime.
+
+Local source libraries imported with the project can provide global helper functions, model extensions, and reusable `extension View` methods. Multiple extensions of the same type are merged. SwiftPM manifests and `Tests` directories are excluded from the UI interpreter. This does not implement Swift's module isolation, generic UI frameworks, native/binary dependencies, or downloading external SwiftUI packages into the browser. The official Linux compiler separately handles compatible SwiftPM console packages and public GitHub dependencies.
+
+`frontend/e2e/fixtures/trailboard.ts` defines TrailBoard, a complete SwiftPM UI example with a local TrailKit library, more than 170 source files, and 160 navigable routes. Its browser test imports those files through Open Folder, checks tabs, search, controls, scrolling, swipe-back and Done, and verifies that the stored sources match the originals. Linux WebKit checks run with CityHop and HabitTracker on main and after a matching successful Vercel deployment.
 
 ## Architecture and checks
 

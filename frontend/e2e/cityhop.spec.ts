@@ -50,6 +50,19 @@ test.describe("CityHop iPhone touch navigation", () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     await phone.getByRole("button", { name: /Old Town/ }).tap();
     await completed(page, "live-nav-in");
+    const cdp = await context.newCDPSession(page);
+    const guide = phone.locator(".live-nav-front .live-list").last();
+    await guide.scrollIntoViewIfNeeded();
+    const guideBox = (await guide.boundingBox())!;
+    const touchX = guideBox.x + guideBox.width / 2;
+    const touchY = guideBox.y + guideBox.height * 0.7;
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: touchX, y: touchY }] });
+    for (let i = 1; i <= 6; i++) {
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: touchX, y: touchY - i * 22 }] });
+      await page.waitForTimeout(30);
+    }
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await expect.poll(() => guide.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
     await phone.getByRole("button", { name: /Clocktower Square/ }).tap();
     await expect(phone.getByText("Suggested stop: 20 min")).toBeVisible();
     const back = phone.getByRole("button", { name: "Go to previous screen" });
@@ -58,7 +71,6 @@ test.describe("CityHop iPhone touch navigation", () => {
     const box = (await detail.boundingBox())!;
     const x = box.x + 6;
     const y = box.y + Math.min(160, box.height / 2);
-    const cdp = await context.newCDPSession(page);
     const url = page.url();
     await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
     for (let i = 1; i <= 5; i++) {

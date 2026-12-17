@@ -1,4 +1,5 @@
 import { activeSwiftSnapshot } from "@/lib/swift-snapshot";
+import { hasValidOrigin } from "@/lib/request-origin";
 import { runSwiftSandbox } from "./sandbox";
 
 export const maxDuration = 60;
@@ -8,7 +9,7 @@ export async function POST(request: Request) {
   const token = process.env.SWIFTLAB_RUNNER_TOKEN;
   const snapshotId = process.env.SWIFTLAB_RUNNER_SNAPSHOT;
   if (!snapshotId && (!url || !token)) return Response.json({ configured: false });
-  if (request.headers.get("origin") !== new URL(request.url).origin) {
+  if (!hasValidOrigin(request)) {
     return Response.json({ message: "Invalid request origin." }, { status: 403 });
   }
   const reader = request.body?.getReader();

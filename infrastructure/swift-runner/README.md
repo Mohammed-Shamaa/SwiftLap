@@ -12,6 +12,9 @@ Pull the official compiler image, then start the runner with Node 22 or later:
 
 Set the same token and the runner's HTTPS base URL as server-side environment
 variables on the web app: SWIFTLAB_RUNNER_TOKEN and SWIFTLAB_RUNNER_URL.
+For standalone hosting behind a proxy, set SWIFTLAB_WEB_ORIGIN to the public
+web origin (for example, https://studio.example.com) so compiler requests are
+checked against that address instead of the server's internal bind address.
 
 The Console uses swiftc for standalone sources and swift run when the root
 contains Package.swift. For multiple loose files, use main.swift for top-level

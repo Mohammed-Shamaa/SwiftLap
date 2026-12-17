@@ -35,13 +35,15 @@ createServer(async (req, res) => {
   }
   if (busy) return send(503, { message: "Run CI browser tests with one worker." });
   busy = true;
+  let outcome;
+  const reply = (status, body) => { outcome = [status, body]; };
   let directory;
   const name = `swiftlab-ci-${randomUUID()}`;
   try {
     let body = "";
     for await (const chunk of req) {
       body += chunk;
-      if (Buffer.byteLength(body) > 512 * 1024) return send(413, { message: "Project too large" });
+      if (Buffer.byteLength(body) > 512 * 1024) return reply(413, { message: "Project too large" });
     }
     const { files, product, operation } = JSON.parse(body);
     if (!Array.isArray(files) || !files.length || files.length > 128 || !files.every(file =>
@@ -49,7 +51,7 @@ createServer(async (req, res) => {
       file.path.length <= 240 && file.path.split("/").every(part => /^[A-Za-z0-9_][A-Za-z0-9_. -]*$/.test(part)) &&
       (file.encoding === undefined || file.encoding === "base64")) ||
       (product !== undefined && (typeof product !== "string" || !/^[A-Za-z0-9_][A-Za-z0-9_. -]{0,79}$/.test(product))) ||
-      (operation !== undefined && operation !== "test")) return send(400, { message: "Invalid fixture" });
+      (operation !== undefined && operation !== "test")) return reply(400, { message: "Invalid fixture" });
     directory = await mkdtemp(join(tmpdir(), "swiftlab-ci-"));
     await chmod(directory, 0o777);
     const pack = files.some(file => file.path === "Package.swift");
@@ -72,20 +74,22 @@ createServer(async (req, res) => {
     if (pack) {
       // Only manifests are present while resolving the checked-in GitHub fixture.
       const resolved = await container("bridge", "swift", "package", "resolve");
-      if (resolved.exitCode) return send(200, { ...resolved, engine: "Swift 6.2 · Linux" });
+      if (resolved.exitCode) return reply(200, { ...resolved, engine: "Swift 6.2 · Linux" });
     }
     await stage(files.filter(file => !manifest.test(file.path)));
     const flags = files.some(file => /^\s*@main\b/m.test(file.source)) ? ["-parse-as-library"] : [];
     const result = pack
       ? await container("none", "swift", operation === "test" ? "test" : "run", "-j", "2", "--force-resolved-versions", ...(product ? [product] : []))
       : await container("none", "sh", "-c", 'swiftc -module-name SwiftLabProgram "$@" -o /tmp/program && /tmp/program', "swiftlab", ...flags, ...files.map(file => file.path));
-    send(200, { ...result, engine: "Swift 6.2 · Linux" });
+    reply(200, { ...result, engine: "Swift 6.2 · Linux" });
   } catch (error) {
     console.error(error);
-    send(500, { message: "CI compiler failed" });
+    reply(500, { message: "CI compiler failed" });
   } finally {
     await docker(["rm", "-f", name]).catch(() => {});
     if (directory) await rm(directory, { recursive: true, force: true });
     busy = false;
+    // Finish cleanup before acknowledging the run so the next request can start.
+    if (outcome) send(...outcome);
   }
-}).listen(8787, "0.0.0.0", () => console.log("CI Swift runner listening on 8787"));
+}).listen(8787, "127.0.0.1", () => console.log("CI Swift runner listening on 8787"));

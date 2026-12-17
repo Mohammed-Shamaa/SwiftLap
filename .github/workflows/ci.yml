@@ -66,11 +66,41 @@ jobs:
           JS
           xcodebuild -project "$RUNNER_TEMP/swiftlab-starter/SwiftLab.xcodeproj" -target SwiftLab \
             -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build
+  swift-compiler:
+    if: github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci
+        working-directory: frontend
+      - run: npx playwright install --with-deps chromium
+        working-directory: frontend
+      - name: Start the isolated official Swift compiler
+        run: |
+          export SWIFTLAB_RUNNER_TOKEN="$(openssl rand -hex 32)"
+          echo "::add-mask::$SWIFTLAB_RUNNER_TOKEN"
+          echo "SWIFTLAB_RUNNER_TOKEN=$SWIFTLAB_RUNNER_TOKEN" >> "$GITHUB_ENV"
+          docker pull swift:6.2-jammy
+          node infrastructure/swift-runner/ci.mjs > "$RUNNER_TEMP/swift-runner.log" 2>&1 &
+      - run: npm run build
+        working-directory: frontend
+        env:
+          VERCEL: "1"
+      - name: Verify multi-file execution, GitHub dependencies and SwiftPM tests
+        run: npx playwright test --config=playwright.swift.config.ts
+        working-directory: frontend
+        env:
+          SWIFTLAB_RUNNER_URL: http://127.0.0.1:8787
+      - if: failure()
+        run: cat "$RUNNER_TEMP/swift-runner.log"
   studio:
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    env:
-      COMPOSE_FILE: compose.yaml:infrastructure/docker/compose.ci.yaml
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -82,17 +112,12 @@ jobs:
         run: |
           export SWIFTLAB_API_TOKEN="$(openssl rand -hex 32)"
           export SWIFTLAB_REQUIRE_API_TOKEN=true
-          export SWIFTLAB_RUNNER_TOKEN="$(openssl rand -hex 32)"
-          echo "::add-mask::$SWIFTLAB_RUNNER_TOKEN"
-          echo "SWIFTLAB_RUNNER_TOKEN=$SWIFTLAB_RUNNER_TOKEN" >> "$GITHUB_ENV"
-          docker pull swift:6.2-jammy
-          node infrastructure/swift-runner/ci.mjs > "$RUNNER_TEMP/swift-runner.log" 2>&1 &
           docker compose up --build --detach
       - run: npm ci
         working-directory: frontend
       - run: npx playwright install --with-deps chromium
         working-directory: frontend
-      - run: npm run test:e2e
+      - run: npm run test:e2e -- --config=playwright.studio.config.ts
         working-directory: frontend
         env:
           SWIFTLAB_WEB_URL: http://localhost:3000
@@ -111,6 +136,5 @@ jobs:
       - if: failure()
         run: |
           docker compose logs
-          cat "$RUNNER_TEMP/swift-runner.log"
       - if: always()
         run: docker compose down --volumes

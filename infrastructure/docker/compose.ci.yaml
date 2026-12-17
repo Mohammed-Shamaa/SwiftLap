@@ -1,7 +1,0 @@
-services:
-  web:
-    environment:
-      SWIFTLAB_RUNNER_URL: http://host.docker.internal:8787
-      SWIFTLAB_RUNNER_TOKEN: ${SWIFTLAB_RUNNER_TOKEN:?CI runner token is required}
-    extra_hosts:
-      - "host.docker.internal:host-gateway"

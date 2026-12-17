@@ -1,9 +1,23 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-test("edits SwiftUI, runs the counter, reloads its draft, and shows parser diagnostics", async ({ page }) => {
+async function createProject(page: Page, name = "Studio check") {
   await page.goto("/");
+  await page.getByRole("button", { name: "New Project", exact: true }).first().click();
+  await page.getByLabel("Project name").fill(name);
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(page.locator(".monaco-editor")).toBeVisible();
+}
+
+async function reopenProject(page: Page, name: string) {
+  await expect(page.getByText("Saved locally", { exact: true })).toBeVisible();
+  await page.reload();
+  await page.getByRole("button", { name: new RegExp(`${name}.*Open project`) }).click();
+}
+
+test("edits SwiftUI, runs the counter, reloads its draft, and shows parser diagnostics", async ({ page }) => {
+  await createProject(page);
   const preview = page.getByRole("region", { name: "Phone preview" });
   const status = preview.getByRole("status");
   await expect(status).toHaveText("Preview up to date", { timeout: 30_000 });
@@ -27,7 +41,7 @@ struct ContentView: View {
   await expect(preview.getByText("Steps: 10")).toBeVisible();
   await preview.getByRole("button", { name: "Add" }).click();
   await expect(preview.getByText("Steps: 12")).toBeVisible();
-  await page.reload();
+  await reopenProject(page, "Studio check");
   await expect(preview.getByText("Steps: 10")).toBeVisible();
 
   await code.focus();
@@ -56,8 +70,9 @@ test("opens a multi-file project, previews its nested view, and reopens it after
   ]);
   await page.goto("/");
   const explorer = page.getByRole("complementary", { name: "File explorer" });
-  await expect(explorer.getByRole("button", { name: "Open Folder" })).toBeEnabled();
-  await page.locator('input[type="file"]').setInputFiles(folder);
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Open Folder", exact: true }).first().click();
+  await (await chooser).setFiles(folder);
 
   const projectPicker = explorer.getByRole("combobox", { name: "Open saved project" });
   await expect(projectPicker.locator("option:checked")).toHaveText("Imported");
@@ -72,7 +87,7 @@ test("opens a multi-file project, previews its nested view, and reopens it after
   await page.getByRole("button", { name: "Run" }).click();
   await expect(preview.getByText("Edited detail", { exact: true })).toBeVisible();
   await expect(page.getByText("Saved locally")).toBeVisible();
-  await page.reload();
+  await reopenProject(page, "Imported");
   await expect(projectPicker.locator("option:checked")).toHaveText("Imported");
   await expect(preview.getByText("Edited detail", { exact: true })).toBeVisible();
   const download = page.waitForEvent("download");
@@ -81,7 +96,7 @@ test("opens a multi-file project, previews its nested view, and reopens it after
 });
 
 test("applies a Swift syntax fix and reruns the preview", async ({ page }) => {
-  await page.goto("/");
+  await createProject(page);
   const code = page.getByRole("textbox", { name: /ContentView.swift/ });
   await code.focus();
   await page.keyboard.press("ControlOrMeta+A");
@@ -97,7 +112,7 @@ test("applies a Swift syntax fix and reruns the preview", async ({ page }) => {
 
 test("resizes the file explorer and phone using their dividers", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
+  await createProject(page);
   await expect(page.locator(".monaco-editor")).toBeVisible();
   const divider = page.getByRole("separator", { name: "Resize phone preview" });
   const preview = page.getByRole("region", { name: "Phone preview" });
@@ -138,11 +153,8 @@ test("resizes the file explorer and phone using their dividers", async ({ page }
 });
 
 test("creates a named project and adds and renames a file in a nested folder", async ({ page }) => {
-  await page.goto("/");
+  await createProject(page, "MyApp");
   const explorer = page.getByRole("complementary", { name: "File explorer" });
-  await explorer.getByRole("button", { name: "New Project" }).click();
-  await explorer.getByLabel("Project name").fill("MyApp");
-  await explorer.getByRole("button", { name: "Save" }).click();
   await expect(explorer.getByRole("button", { name: "SwiftLabApp.swift" })).toBeVisible();
   await explorer.getByRole("button", { name: "New file" }).click();
   await explorer.getByLabel("File path").fill("Views/Detail.swift");
@@ -155,7 +167,7 @@ test("creates a named project and adds and renames a file in a nested folder", a
 });
 
 test("updates SwiftUI text and toggle bindings interactively", async ({ page }) => {
-  await page.goto("/");
+  await createProject(page);
   const studio = page.getByRole("region", { name: "Swift code editor" });
   const code = studio.getByRole("textbox", { name: /ContentView.swift/ });
   await code.focus();
@@ -183,7 +195,7 @@ test("updates SwiftUI text and toggle bindings interactively", async ({ page }) 
   const preview = page.getByRole("region", { name: "Phone preview" });
   await expect(preview.getByText("Message: Initial")).toBeVisible();
   await preview.getByRole("textbox", { name: "Message" }).fill("Edited");
-  await preview.getByRole("switch", { name: "Enabled" }).check();
+  await preview.getByRole("checkbox", { name: "Enabled" }).check();
   await expect(preview.getByText("Message: Edited")).toBeVisible();
   await expect(preview.getByText("Enabled: true")).toBeVisible();
 });

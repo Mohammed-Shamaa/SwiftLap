@@ -34,7 +34,7 @@ export async function POST(request: Request) {
       method: "POST",
       headers: { authorization: "Bearer " + token, "content-type": "application/json" },
       body: Buffer.concat(chunks),
-      signal: AbortSignal.timeout(32000),
+      signal: AbortSignal.timeout(55000),
     });
     return Response.json(await response.json(), { status: response.status });
   } catch {

@@ -5,7 +5,8 @@ const hosted = new URL(baseURL).protocol === "https:";
 
 export default defineConfig({
   testDir: "./e2e",
-  timeout: hosted ? 90_000 : 30_000,
+  timeout: hosted || process.env.CI ? 90_000 : 30_000,
+  workers: process.env.CI ? 1 : undefined,
   expect: { timeout: hosted ? 25_000 : 5000 },
   use: {
     baseURL,

@@ -68,6 +68,9 @@ jobs:
             -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build
   studio:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      COMPOSE_FILE: compose.yaml:infrastructure/docker/compose.ci.yaml
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -79,6 +82,11 @@ jobs:
         run: |
           export SWIFTLAB_API_TOKEN="$(openssl rand -hex 32)"
           export SWIFTLAB_REQUIRE_API_TOKEN=true
+          export SWIFTLAB_RUNNER_TOKEN="$(openssl rand -hex 32)"
+          echo "::add-mask::$SWIFTLAB_RUNNER_TOKEN"
+          echo "SWIFTLAB_RUNNER_TOKEN=$SWIFTLAB_RUNNER_TOKEN" >> "$GITHUB_ENV"
+          docker pull swift:6.2-jammy
+          node infrastructure/swift-runner/ci.mjs > "$RUNNER_TEMP/swift-runner.log" 2>&1 &
           docker compose up --build --detach
       - run: npm ci
         working-directory: frontend
@@ -101,4 +109,8 @@ jobs:
           }
           JS
       - if: failure()
-        run: docker compose logs
+        run: |
+          docker compose logs
+          cat "$RUNNER_TEMP/swift-runner.log"
+      - if: always()
+        run: docker compose down --volumes

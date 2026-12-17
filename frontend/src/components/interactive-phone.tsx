@@ -105,6 +105,13 @@ function NavigationPage({ title, back, showBack, children }: {
   </div>;
 }
 
+function NavigationDestination({ render, onBack }: {
+  render: (back: () => void) => ReactNode;
+  onBack: () => void;
+}) {
+  return render(onBack);
+}
+
 function NavigationSurface({ style, dismiss, underlay, destination }: {
   style: CSSProperties;
   dismiss?: () => void;
@@ -139,7 +146,7 @@ function NavigationSurface({ style, dismiss, underlay, destination }: {
       onAnimationEnd={(event) => {
         if (event.target === event.currentTarget && event.animationName === "live-nav-out") finish();
       }}>
-      {destination(back)}
+      <NavigationDestination render={destination} onBack={back} />
     </div>}
   </div>;
 }

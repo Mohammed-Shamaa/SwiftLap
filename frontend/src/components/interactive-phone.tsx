@@ -114,6 +114,13 @@ function NavigationSurface({ style, dismiss, underlay, destination }: {
   const [leaving, setLeaving] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
+  const finish = () => {
+    if (timer.current === undefined) return;
+    clearTimeout(timer.current);
+    timer.current = undefined;
+    setLeaving(false);
+    dismiss?.();
+  };
   const back = () => {
     if (!dismiss || timer.current !== undefined) return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -121,17 +128,17 @@ function NavigationSurface({ style, dismiss, underlay, destination }: {
       return;
     }
     setLeaving(true);
-    timer.current = setTimeout(() => {
-      timer.current = undefined;
-      setLeaving(false);
-      dismiss();
-    }, 250);
+    timer.current = setTimeout(finish, 400);
   };
   return <div className="live-navigation" style={style}>
-    <div className={dismiss && !leaving ? "live-underlay live-navigation-underlay" : "live-underlay"} inert={Boolean(dismiss)}>
+    <div className={dismiss && !leaving ? "live-underlay live-navigation-underlay" : "live-underlay"}
+      inert={Boolean(dismiss)} aria-hidden={dismiss ? true : undefined}>
       {underlay}
     </div>
-    {dismiss && <div className={leaving ? "live-nav-front live-nav-leaving" : "live-nav-front"} inert={leaving}>
+    {dismiss && <div className={leaving ? "live-nav-front live-nav-leaving" : "live-nav-front"} inert={leaving}
+      onAnimationEnd={(event) => {
+        if (event.target === event.currentTarget && event.animationName === "live-nav-out") finish();
+      }}>
       {destination(back)}
     </div>}
   </div>;

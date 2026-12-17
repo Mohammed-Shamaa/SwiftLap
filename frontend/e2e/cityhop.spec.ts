@@ -47,6 +47,7 @@ test.describe("CityHop iPhone touch navigation", () => {
 
   test("opens detail screens, returns by edge swipe, and animates the itinerary sheet", async ({ page, context }) => {
     const phone = await openCityHop(page);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     await phone.getByRole("button", { name: /Old Town/ }).tap();
     await completed(page, "live-nav-in");
     await phone.getByRole("button", { name: /Clocktower Square/ }).tap();
@@ -77,6 +78,11 @@ test.describe("CityHop iPhone touch navigation", () => {
     const sheet = phone.getByRole("dialog", { name: "Sheet" });
     await expect(sheet.getByText("Planned stops: 2")).toBeVisible();
     await completed(page, "live-sheet-in");
+    await sheet.getByRole("button", { name: "Done" }).tap();
+    await expect(sheet).toHaveCount(0);
+    await expect(phone.getByText("Stops planned: 2")).toBeVisible();
+    await phone.getByRole("button", { name: "Review itinerary" }).tap();
+    await expect(sheet.getByText("Planned stops: 2")).toBeVisible();
     await sheet.getByRole("button", { name: "Done" }).tap();
     await expect(sheet).toHaveCount(0);
     console.log("Completed animations:", await page.evaluate(() => (window as unknown as { cityHopMotion: unknown }).cityHopMotion));

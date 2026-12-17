@@ -1,0 +1,38 @@
+name: CityHop WebKit
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  cityhop-webkit:
+    # Standard runners are free for public repositories. Skip this job if
+    # repository visibility changes to avoid consuming private-repository usage.
+    if: github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      SWIFTLAB_CITYHOP_DIR: ${{ runner.temp }}/cityhop/CityHop
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci
+      - name: Install WebKit and Linux dependencies
+        run: npx playwright install --with-deps webkit
+      - name: Extract the original CityHop project
+        run: unzip -q e2e/fixtures/CityHop.zip -d "$RUNNER_TEMP/cityhop"
+      - name: Build this main commit
+        run: npm run build
+        env:
+          VERCEL: "1"
+      - name: Verify Open Folder, 32 stops, scrolling, back and Done
+        run: npm run test:e2e -- --config playwright.cityhop.config.ts

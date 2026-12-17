@@ -95,7 +95,7 @@ jobs:
       - run: npm run test:e2e
         working-directory: frontend
         env:
-          SWIFTLAB_WEB_URL: http://127.0.0.1:3000
+          SWIFTLAB_WEB_URL: http://localhost:3000
       - name: Verify unauthenticated API requests are rejected
         run: |
           docker compose exec -T web node --input-type=module - <<'JS'

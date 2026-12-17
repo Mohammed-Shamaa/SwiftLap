@@ -19,6 +19,7 @@ test("recovers an offline edit after closing the tab and deletes the project", a
   await reopened.getByRole("button", { name: "Projects", exact: true }).click();
   reopened.once("dialog", (dialog) => dialog.accept());
   await reopened.getByRole("button", { name: "Delete Offline recovery check" }).click();
+  await expect(reopened.getByRole("button", { name: /Offline recovery check/ })).toHaveCount(0);
   await reopened.reload();
   await expect(reopened.getByRole("heading", { name: "My Projects" })).toBeVisible();
   await expect(reopened.getByRole("button", { name: /Offline recovery check/ })).toHaveCount(0);

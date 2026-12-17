@@ -96,7 +96,18 @@ function SwipeRow({ children, actions, leading }: { children: ReactNode; actions
     <div className="live-row-content">{children}</div>
     <button type="button" aria-label={open ? "Hide row actions" : "Show row actions"}
       aria-expanded={open} onClick={() => setOpen((value) => !value)}>•••</button>
-    {open && <div className="live-row-actions" onClick={() => setOpen(false)}>{actions}</div>}
+    {open && <div className="live-row-actions" onClick={() => setOpen(false)}
+      onTouchEnd={(event) => {
+        const from = start.current;
+        const touch = event.changedTouches[0];
+        if (!from || !touch || Math.abs(touch.clientX - from.x) > 12 || Math.abs(touch.clientY - from.y) > 12) return;
+        const button = event.target instanceof Element ? event.target.closest("button") : null;
+        if (!button || !event.currentTarget.contains(button)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        start.current = undefined;
+        button.click();
+      }}>{actions}</div>}
   </div>;
 }
 

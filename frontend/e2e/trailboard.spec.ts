@@ -37,6 +37,14 @@ test("TrailBoard imports a large SwiftPM UI app, navigates, filters and shares c
   const scroll = explore.locator(".live-scroll").first();
   await scroll.evaluate(node => node.scrollBy({ top: 320, behavior: "smooth" }));
   await expect.poll(() => scroll.evaluate(node => node.scrollTop)).toBeGreaterThan(200);
+  let previous = -1;
+  let stable = 0;
+  await expect.poll(async () => {
+    const current = await scroll.evaluate(node => node.scrollTop);
+    stable = Math.abs(current - previous) < .5 ? stable + 1 : 0;
+    previous = current;
+    return stable;
+  }).toBeGreaterThanOrEqual(2);
   const scrollPosition = await scroll.evaluate(node => node.scrollTop);
   await phone.getByRole("tab", { name: "Planner", exact: true }).tap();
   await phone.getByRole("button", { name: "Increase Supplies" }).tap();

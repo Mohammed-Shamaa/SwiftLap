@@ -20,10 +20,16 @@ export function filename(path: string) {
   return path.slice(path.lastIndexOf("/") + 1);
 }
 
-function firstSwiftFile(files: ProjectFile[]) {
+export function firstSwiftFile(files: ProjectFile[]) {
   const sources = files.filter((file) => file.path.endsWith(".swift") &&
     filename(file.path) !== "Package.swift" && !filename(file.path).endsWith("App.swift"));
-  return (sources.find((file) => filename(file.path) === "ContentView.swift") ?? sources.find((file) => filename(file.path) === "main.swift") ?? sources[0])?.path ?? null;
+  const primary = sources.filter(file => !file.path.split("/").some(part => /(?:Tests|Extension)$/.test(part)));
+  const candidates = primary.length ? primary : sources;
+  const isView = (file: ProjectFile) => typeof file.content === "string" && /\bstruct\s+\w+\s*:\s*(?:SwiftUI\.)?View\b/.test(file.content);
+  return (candidates.find(file => filename(file.path) === "ContentView.swift" && isView(file)) ??
+    candidates.find(file => filename(file.path) === "main.swift") ??
+    candidates.find(file => /^(Root|Main)View\.swift$/.test(filename(file.path)) && isView(file)) ??
+    candidates.find(isView) ?? candidates.find(file => filename(file.path) === "ContentView.swift") ?? candidates[0])?.path ?? null;
 }
 
 export function newProject(name: string, source = initialSource): Project {

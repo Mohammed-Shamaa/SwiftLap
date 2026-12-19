@@ -266,7 +266,7 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
       setInteractive(undefined);
       const payload = JSON.stringify({ entry: workspace.entry, files });
       if (files.length > MAX_PROJECT_PREVIEW_FILES || new TextEncoder().encode(payload).byteLength > MAX_PROJECT_PREVIEW_BYTES) {
-        setIssues([{ message: "Preview supports up to 256 Swift files and 512 KiB of source. You can still edit and export this project.", line: 1, column: 1 }]);
+        setIssues([interactiveFailure ?? { message: "This project exceeds the server preview limit (256 Swift files / 512 KiB). Importing files does not mean all targets can execute: native Apple frameworks and arbitrary SwiftUI packages are not supported by the browser runtime. You can still edit and export this project.", line: 1, column: 1 }]);
         setResult(undefined);
         setState("error");
         setPanelOpen(true);

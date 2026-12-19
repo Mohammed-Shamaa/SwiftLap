@@ -114,6 +114,7 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
   const [formError, setFormError] = useState("");
   const [result, setResult] = useState<Preview>();
   const [interactive, setInteractive] = useState<{ runtime: SwiftWebRuntime; initial: WebView }>();
+  const [filePreview, setFilePreview] = useState(false);
   const [issues, setIssues] = useState<Diagnostic[]>([]);
   const [checkedSources, setCheckedSources] = useState(() => new Map<string, string>());
   const [issuePath, setIssuePath] = useState<string>();
@@ -167,15 +168,16 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
     if (total) setPreviewWidth(100 * width / total);
   }
 
-  const run = useCallback(async (workspace: Project, operation?: "test") => {
+  const run = useCallback(async (workspace: Project, operation?: "test", fileOnly = false) => {
     if (!workspace.entry) return;
-    const files = workspace.files.flatMap((file) => file.path.endsWith(".swift") && typeof file.content === "string"
+    const files = workspace.files.flatMap((file) => file.path.endsWith(".swift") && typeof file.content === "string" && (!fileOnly || file.path === workspace.entry)
       ? [{ path: file.path, source: file.content }] : []);
     request.current?.abort();
     const controller = new AbortController();
     let interactiveFailure: Diagnostic | undefined;
     request.current = controller;
     setState("running");
+    setFilePreview(fileOnly);
     setIssues([]);
     setConsoleLines([]);
     setIssuePath(workspace.entry);
@@ -567,6 +569,12 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
             </div>)}</div>
           {selected && <div className="file-toolbar">
             <span title={selected.path}>{selected.path}</span>
+            {selected.path.endsWith(".swift") && typeof selected.content === "string" && /\bstruct\s+\w+\s*:\s*(?:SwiftUI\.)?View\b/.test(selected.content) &&
+              <button type="button" onClick={() => {
+                const next = { ...project, entry: selected.path };
+                update(current => ({ ...current, entry: selected.path }));
+                void run(next, undefined, true);
+              }}>Preview file only</button>}
             {selected.path.endsWith(".swift") && selected.path !== project.entry && typeof selected.content === "string" &&
               <button type="button" onClick={() => { update((current) => ({ ...current, entry: selected.path })); resetPreview(); }}>Use for Preview</button>}
             <button type="button" onClick={() => showForm("rename", selected.path)}>Rename</button>
@@ -630,6 +638,7 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
               <div className="empty-preview"><Smartphone size={24} /><span>{state === "running" ? "Building preview…" : state === "error" ? "See Problems for details" : "Run to see your view"}</span></div>}
           </PhoneFrame>
           <div className="preview-status" role="status"><span className={state} />{entry ? status : "Choose a Swift file for Preview"}</div>
+          {filePreview && <div className="preview-entry" role="note">File preview only. Other Swift files are excluded; this is not a full app build.</div>}
           {entry && <div className="preview-entry" title={entry.path}>{entry.path}</div>}
         </section>}
       </main>

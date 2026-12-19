@@ -133,7 +133,7 @@ button:disabled { cursor: wait; opacity: .7; }
 .live-unavailable h2 { margin: 0; font-size: 22px; font-weight: 700; }
 .live-unavailable > div { color: #686779; font-size: 15px; line-height: 1.4; }
 .live-unavailable-symbol { position: relative; color: #686779; padding: 8px; }
-.live-unavailable-symbol > svg:last-child { position: absolute; right: 0; bottom: 0; background: #f8f7fc; }
+.live-unavailable-symbol > svg + svg { position: absolute; right: 0; bottom: 0; background: #f8f7fc; }
 .live-tabs, .live-tab-panel { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
 .live-tab-panel { overflow: hidden; }
 .live-tab-bar { display: flex; flex-shrink: 0; gap: 4px; padding: 8px 0 3px; border-top: 1px solid #dedce5; background: #f8f7fc; }

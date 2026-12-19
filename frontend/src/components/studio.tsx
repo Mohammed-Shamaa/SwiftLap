@@ -239,7 +239,7 @@ export default function ProjectStudio({ project, projects, busy, saved, workspac
       setConsoleMode(false);
       const previewFiles = swiftPreviewSources(files);
       const entryType = /\bstruct\s+(\w+)\s*:\s*(?:SwiftUI\.)?View\b/.exec(source)?.[1];
-      if (entryType && previewFiles.some(({ source }) => /@StateObject\b|@ObservedObject\b|\b(?:NavigationStack|NavigationLink|ScrollView|ForEach|LazyVStack|LazyHStack|LazyVGrid|TabView|Picker|Slider|Stepper|ProgressView|List|Section|Group|Form|Toggle|TextField|SecureField)\s*[{(]/.test(source))) {
+      if (entryType && previewFiles.some(({ source }) => /@StateObject\b|@ObservedObject\b|\b(?:ContentUnavailableView|NavigationStack|NavigationLink|ScrollView|ForEach|LazyVStack|LazyHStack|LazyVGrid|TabView|Picker|Slider|Stepper|ProgressView|List|Section|Group|Form|Toggle|TextField|SecureField)\s*[{(]/.test(source))) {
         try {
           const { SwiftWebRuntime } = await import("@/lib/swift-web-runtime");
           if (controller.signal.aborted) return;

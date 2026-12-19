@@ -129,6 +129,11 @@ button:disabled { cursor: wait; opacity: .7; }
 .live-nav-link { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 44px; color: #1454a8; text-align: start; }
 .live-nav-link svg { flex-shrink: 0; }
 .live-stack { display: flex; flex-direction: column; min-height: 0; min-width: 0; gap: 8px; }
+.live-unavailable { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; min-width: 0; padding: 24px; text-align: center; gap: 12px; }
+.live-unavailable h2 { margin: 0; font-size: 22px; font-weight: 700; }
+.live-unavailable > div { color: #686779; font-size: 15px; line-height: 1.4; }
+.live-unavailable-symbol { position: relative; color: #686779; padding: 8px; }
+.live-unavailable-symbol > svg:last-child { position: absolute; right: 0; bottom: 0; background: #f8f7fc; }
 .live-tabs, .live-tab-panel { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
 .live-tab-panel { overflow: hidden; }
 .live-tab-bar { display: flex; flex-shrink: 0; gap: 4px; padding: 8px 0 3px; border-top: 1px solid #dedce5; background: #f8f7fc; }

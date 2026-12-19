@@ -1,12 +1,13 @@
 "use client";
 
-import { ChevronLeft, ChevronRight, Minus, Plus, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Minus, Plus, X, Upload, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { previewAssets } from "@/lib/preview-assets";
 import type { ProjectFile } from "@/lib/projects";
 import type { SwiftWebRuntime, WebView } from "@/lib/swift-web-runtime";
 
 const symbols = {
+  "square.and.arrow.up.trianglebadge.exclamationmark": { icon: Upload, name: "Upload warning" },
   "chevron.right": { icon: ChevronRight, name: "Next" }, xmark: { icon: X, name: "Close" },
   minus: { icon: Minus, name: "Decrease quantity" }, plus: { icon: Plus, name: "Increase quantity" },
 };
@@ -219,6 +220,16 @@ function RenderInteractive({ node, assets, perform, afterButton, navigationBack 
   );
   const children = node.children.map((item, index) => child(item, index));
   switch (node.name) {
+    case "ContentUnavailableView": {
+      const Icon = valueFor(symbols, node.symbol)?.icon;
+      return <section className="live-unavailable" style={style} aria-label={node.text}>
+      {node.symbol && <span className="live-unavailable-symbol" role="img" aria-label={node.symbol}>
+        {Icon ? <Icon size={48} aria-hidden="true" /> : node.symbol}
+        {node.symbol === "square.and.arrow.up.trianglebadge.exclamationmark" && <TriangleAlert size={22} aria-hidden="true" />}
+      </span>}
+      <h2>{node.text}</h2><div>{children}</div>
+    </section>;
+    }
     case "Toolbar": return <>{children}</>;
     case "NavigationPicker": return <button type="button" className="live-nav-link" style={style}
       aria-label={`${node.text}: ${node.options?.find(option => option.value === node.input?.value)?.title ?? ""}`}

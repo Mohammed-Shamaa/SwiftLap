@@ -29,6 +29,7 @@ export type Declaration = {
 };
 type SwiftFunction = { parameters: string[]; defaults?: (Expression | undefined)[]; body: Statement[] };
 export type SwiftProgram = {
+  previews: string[][];
   declarations: Declaration[];
   functions: Map<string, SwiftFunction>;
   statements: Statement[];
@@ -139,7 +140,7 @@ class Parser {
   }
 
   program(allowStatements: boolean): SwiftProgram {
-    const result: SwiftProgram = { declarations: [], functions: new Map(), statements: [] };
+    const result: SwiftProgram = { declarations: [], functions: new Map(), statements: [], previews: [] };
     this.lines();
     while (this.peek()) {
       const start = this.cursor;
@@ -159,8 +160,10 @@ class Parser {
       }
       else if (kind === "#") {
         this.need("Preview");
+        const start = this.cursor;
         this.need("{");
         this.balanced("}");
+        result.previews.push(this.tokens.slice(start, this.cursor));
       } else if (kind === "class" || kind === "struct" || kind === "enum" || kind === "extension") {
         const name = this.name();
         this.until(["{", "\n"]);
@@ -220,6 +223,7 @@ class Parser {
     return result;
   }
 
+  previewBody() { return this.block(); }
   private block() {
     this.need("{");
     return this.statements();
@@ -384,4 +388,8 @@ export function parseSwiftDeclarations(sources: string[]) {
 
 export function parseSwiftExpression(source: string) {
   return new Parser(lex(source)).expression();
+}
+
+export function parseSwiftPreview(tokens: string[]) {
+  return new Parser(tokens).previewBody();
 }

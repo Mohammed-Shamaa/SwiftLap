@@ -1,4 +1,4 @@
-import { parseSwiftExpression, parseSwiftProgram, type Declaration, type Expression, type Statement } from "./swift-web-syntax";
+import { parseSwiftExpression, parseSwiftProgram, parseSwiftPreview, type Declaration, type Expression, type Statement } from "./swift-web-syntax";
 
 type Primitive = string | number | boolean | null;
 type Value = Primitive | Value[] | Instance | TypeValue | EnumValue | Binding | Callable | WebView | { kind: "range"; start: number; end: number; inclusive: boolean } | { kind: "grid"; mode: string; size: number };
@@ -34,7 +34,7 @@ export type WebView = {
 };
 
 const stackAliases: Record<string, string> = { LazyVStack: "VStack", LazyHStack: "HStack", Group: "VStack" };
-const primitives = new Set([...Object.keys(stackAliases), "TabView", "Picker", "Slider", "Stepper", "ProgressView", "LazyVGrid", "NavigationLink", "List", "Form", "Section", "Text", "TextField", "SecureField", "Toggle", "Button", "Image", "VStack", "HStack", "ZStack", "ScrollView", "Spacer", "Divider", "Rectangle", "Color", "ToolbarItem", "Label", "EditButton"]);
+const primitives = new Set([...Object.keys(stackAliases), "ContentUnavailableView", "TabView", "Picker", "Slider", "Stepper", "ProgressView", "LazyVGrid", "NavigationLink", "List", "Form", "Section", "Text", "TextField", "SecureField", "Toggle", "Button", "Image", "VStack", "HStack", "ZStack", "ScrollView", "Spacer", "Divider", "Rectangle", "Color", "ToolbarItem", "Label", "EditButton"]);
 const types = new Set(["String", "Int", "Double", "Float", "GridItem", "Decimal", "Color", "NumberFormatter", "NSDecimalNumber", "Locale", "RoundedRectangle", "UUID", "Array", "JSONEncoder", "JSONDecoder", "UserDefaults"]);
 const colors: Record<string, string> = {
   white: "#fff", black: "#161421", clear: "transparent", primary: "#242135", gray: "#686779",
@@ -116,6 +116,7 @@ function close(binding: Value): () => void {
 }
 
 export class SwiftWebRuntime {
+  private readonly entryPreview?: Statement[];
   private readonly declarations = new Map<string, Declaration>();
   private readonly extensions = new Map<string, Declaration>();
   private readonly state = new Map<string, Value>();
@@ -138,6 +139,14 @@ export class SwiftWebRuntime {
       throw new Error("Interactive previews support up to 512 Swift files and 2 MiB of Swift source.");
     }
     const programs = sources.map(source => parseSwiftProgram(source, false));
+    const entryDeclaration = programs.flatMap(program => program.declarations).find(declaration => declaration.kind !== "extension" && declaration.name === entry);
+    const needsArguments = entryDeclaration?.initializer
+      ? entryDeclaration.initializer.parameters.some((_, index) => !entryDeclaration.initializer?.defaults?.[index])
+      : entryDeclaration?.properties.some(property => !property.value && !property.body && !property.isStatic && property.attributes.length === 0);
+    if (needsArguments) {
+      const preview = programs.flatMap(program => program.previews).find(tokens => tokens.filter(token => token !== "\n")[1] === entry);
+      if (preview) this.entryPreview = parseSwiftPreview(preview);
+    }
     for (const program of programs) for (const [name, fn] of program.functions) {
       if (this.consoleFunctions.has(name)) throw new Error(`Duplicate Swift function '${name}'`);
       this.consoleFunctions.set(name, fn);
@@ -202,7 +211,7 @@ export class SwiftWebRuntime {
   render(): WebView {
     this.budget = 35_000;
     this.activeState.clear();
-    const result = view("Root", views(this.construct(this.entry, [], "root")));
+    const result = view("Root", views(this.entryPreview ? this.run(this.entryPreview, this.global, "preview") : this.construct(this.entry, [], "root")));
     for (const key of this.state.keys()) {
       if (!this.activeState.has(key)) this.state.delete(key);
     }
@@ -685,6 +694,13 @@ export class SwiftWebRuntime {
 
   private component(name: string, args: EvaluatedArgument[], key: string): Value {
     const { positional, named } = evaluateArgs(args);
+    if (name === "ContentUnavailableView") {
+      const result = view(name);
+      result.text = label(positional[0] ?? "");
+      result.symbol = named.has("systemImage") ? label(named.get("systemImage")!) : undefined;
+      if (named.has("description")) result.children = views(named.get("description")!);
+      return result;
+    }
     if (name === "TabView" || name === "Picker") {
       const content = positional.find(value => typeof value === "function");
       const flatten = (node: WebView): WebView[] => node.name === "ForEach" ? node.children.flatMap(flatten) : [node];

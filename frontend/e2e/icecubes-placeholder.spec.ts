@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { resolve } from "node:path";
-import { copyFile, mkdir, writeFile } from "node:fs/promises";
+import { copyFile, mkdir } from "node:fs/promises";
 
 test.use({ browserName: process.env.SWIFTLAB_PREVIEW_BROWSER === "webkit" ? "webkit" : "chromium",
   channel: process.env.SWIFTLAB_PREVIEW_BROWSER === "webkit" ? undefined : process.env.PLAYWRIGHT_CHANNEL });
@@ -23,8 +23,9 @@ test("explicitly previews the original Ice Cubes file without loading unrelated 
   const folder = info.outputPath("Mixed native project");
   await mkdir(folder, { recursive: true });
   await copyFile(resolve(__dirname, "fixtures/icecubes-placeholder/PlaceholderView.swift"), resolve(folder, "PlaceholderView.swift"));
-  // A distinct native target must not be silently included in file-only mode.
-  await writeFile(resolve(folder, "NativeTarget.swift"), "import UIKit\n#if os(iOS)\nclass NativeTarget: NSObject {}\n#endif");
+  // The original native extension must not be silently executed or stubbed.
+  await mkdir(resolve(folder, "IceCubesActionExtension"));
+  await copyFile(resolve(__dirname, "fixtures/icecubes-native/ActionRequestHandler.swift"), resolve(folder, "IceCubesActionExtension/ActionRequestHandler.swift"));
   await page.goto("/");
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "Open Folder", exact: true }).first().click();

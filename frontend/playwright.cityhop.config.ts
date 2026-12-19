@@ -4,7 +4,7 @@ import shared from "./playwright.config";
 const baseURL = "http://127.0.0.1:3164";
 
 export default defineConfig(shared, {
-  testMatch: ["cityhop-webkit.spec.ts", "habittracker.spec.ts", "trailboard.spec.ts"],
+  testMatch: ["cityhop-webkit.spec.ts", "habittracker.spec.ts", "trailboard.spec.ts", "wesplit.spec.ts"],
   forbidOnly: true,
   workers: 1,
   retries: 0,

@@ -96,6 +96,8 @@ Local source libraries imported with the project can provide global helper funct
 
 ## Architecture and checks
 
+The MIT-licensed [WeSplit by Mariaelena Silveira](https://github.com/mariaelenasilveira/weSplit), pinned at `7fe4d2203f2643185a9f58ec879d8a08bf71bf99`, is preserved without source changes in `frontend/e2e/fixtures/WeSplit.zip`, including its license. Regression tests cover numeric TextField bindings, integer percent/currency text formatting, Boolean FocusState and Done, implicit ForEach picker tags, and navigation-style pickers. The browser locale adapter currently uses `en-US`/`USD`; it does not implement Foundation's full Locale or FormatStyle APIs. The application's original bill-splitting formula is preserved, including its `numberOfPeople + 2` calculation.
+
 The Next.js Studio sends text to a same-origin proxy. ASP.NET Core passes that source to a separate SwiftSyntax executable over standard input. The worker returns a versioned JSON tree or source diagnostics. The web app validates the response and renders it through allowlisted React components. The phone frame is a browser preview.
 
 ```powershell

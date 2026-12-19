@@ -30,6 +30,7 @@ jobs:
         run: |
           unzip -q e2e/fixtures/CityHop.zip -d "$RUNNER_TEMP/cityhop"
           unzip -q e2e/fixtures/HabitTracker.zip -d "$RUNNER_TEMP/habittracker"
+          unzip -q e2e/fixtures/WeSplit.zip -d "$RUNNER_TEMP/wesplit"
       - name: Build this main commit
         run: npm run build
         env:
@@ -38,5 +39,6 @@ jobs:
         run: npm run test:e2e -- --config playwright.cityhop.config.ts
         env:
           SWIFTLAB_PREVIEW_BROWSER: webkit
+          SWIFTLAB_WESPLIT_DIR: ${{ runner.temp }}/wesplit/WeSplit
           SWIFTLAB_CITYHOP_DIR: ${{ runner.temp }}/cityhop/CityHop
           SWIFTLAB_HABITTRACKER_DIR: ${{ runner.temp }}/habittracker/HabitTracker

@@ -62,6 +62,24 @@ function visualStyle(node: WebView): CSSProperties {
   };
 }
 
+function BoundTextField({ node, style, perform }: { node: WebView; style: CSSProperties; perform: (action: () => void) => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [draft, setDraft] = useState("");
+  const [editing, setEditing] = useState(false);
+  const focused = node.focus?.value;
+  useEffect(() => {
+    if (focused === true && document.activeElement !== input.current) input.current?.focus();
+    if (focused === false && document.activeElement === input.current) input.current?.blur();
+  }, [focused]);
+  return <input ref={input} className="live-field" style={style} type={node.name === "SecureField" ? "password" : "text"}
+    inputMode={word(node.settings.get("keyboardType")) === "decimalPad" ? "decimal" : undefined}
+    aria-label={node.text} placeholder={node.text} disabled={node.settings.get("disabled") === true}
+    value={editing ? draft : String(node.input?.value ?? "")}
+    onFocus={event => { setDraft(event.currentTarget.value); setEditing(true); if (node.focus) perform(() => node.focus?.update(true)); }}
+    onBlur={() => { setEditing(false); if (node.focus) perform(() => node.focus?.update(false)); }}
+    onChange={event => { const value = event.currentTarget.value; setDraft(value); perform(() => node.input?.update(value)); }} />;
+}
+
 function buttonLabel(node: WebView): string | undefined {
   const custom = word(node.settings.get("accessibilityLabel"));
   if (custom) return custom;
@@ -201,6 +219,12 @@ function RenderInteractive({ node, assets, perform, afterButton, navigationBack 
   );
   const children = node.children.map((item, index) => child(item, index));
   switch (node.name) {
+    case "Toolbar": return <>{children}</>;
+    case "NavigationPicker": return <button type="button" className="live-nav-link" style={style}
+      aria-label={`${node.text}: ${node.options?.find(option => option.value === node.input?.value)?.title ?? ""}`}
+      onClick={() => { if (node.action) perform(node.action); }}>
+      <span>{node.text}</span><span>{node.options?.find(option => option.value === node.input?.value)?.title}</span><ChevronRight size={18} />
+    </button>;
     case "TabView": return <div className="live-tabs" style={style}>
       {node.children.map((item, index) => {
         const selected = node.input?.value === node.options?.[index]?.value;
@@ -279,16 +303,15 @@ function RenderInteractive({ node, assets, perform, afterButton, navigationBack 
         onChange={(event) => { const value = event.currentTarget.checked; perform(() => node.input?.update(value)); }} />
     </label>;
     case "TextField":
-    case "SecureField": return <input className="live-field" style={style} type={node.name === "SecureField" ? "password" : "text"}
-      aria-label={node.text} placeholder={node.text} disabled={node.settings.get("disabled") === true}
-      value={String(node.input?.value ?? "")}
-      onChange={(event) => { const value = event.currentTarget.value; perform(() => node.input?.update(value)); }} />;
+    case "SecureField": return <BoundTextField node={node} style={style} perform={perform} />;
     case "Image": {
       if (node.asset) return <PreviewImage data={assets.get(node.asset)} name={node.asset} style={style} />;
       const Icon = valueFor(symbols, node.symbol)?.icon;
       return Icon ? <Icon size={Number(style.fontSize) || 17} style={style} aria-hidden="true" /> : null;
     }
     case "Button": return <button className="live-button" style={style} disabled={node.settings.get("disabled") === true}
+      aria-pressed={node.settings.has("selected") ? node.settings.get("selected") === true : undefined}
+      onMouseDown={event => { if (document.activeElement instanceof HTMLInputElement && document.activeElement.classList.contains("live-field")) event.preventDefault(); }}
       type="button" aria-label={buttonLabel(node)} onClick={() => perform(() => { node.action?.(); afterButton?.(); })}>
       {children}
     </button>;

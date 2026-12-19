@@ -26,6 +26,7 @@ export type WebView = {
   settings: Map<string, StyleValue>;
   action?: () => void;
   input?: { value: string | boolean | number; update: (value: string | boolean | number) => void };
+  focus?: { value: boolean; update: (focused: boolean) => void };
   options?: { title: string; value: string | number }[];
   dismiss?: () => void;
   message?: WebView[];
@@ -40,7 +41,7 @@ const colors: Record<string, string> = {
   green: "#198048", blue: "#006ee6", orange: "#bd4b00", red: "#c92a34", indigo: "#5145cd",
   secondary: "#686779", purple: "#8752c7", pink: "#cf3979", yellow: "#dbc228", mint: "#37ad95", teal: "#198d95", cyan: "#258caf", brown: "#8b664b",
 };
-const localState = new Set(["State", "StateObject"]);
+const localState = new Set(["State", "StateObject", "FocusState"]);
 const currency = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 
 function kind<K extends string>(value: Value, name: K): value is Extract<Value, { kind: K }> {
@@ -379,6 +380,11 @@ export class SwiftWebRuntime {
             : this.evaluate(value, environment, `${key}/arg${i}`) }));
         if (kind(target, "type")) return this.construct(target.name, args, key, environment.dismiss);
         if (kind(target, "enum")) {
+          if (target.name === "currency") {
+            const format = scope();
+            format.values.set("code", args.find(arg => arg.label === "code")?.value ?? "USD");
+            return { kind: "instance", name: "CurrencyFormat", scope: format };
+          }
           if (target.name === "height" || target.name === "system") return args.map(({ value }) => value);
           if (["flexible", "fixed", "adaptive"].includes(target.name)) return {
             kind: "grid", mode: target.name, size: number(args.find(arg => arg.label === "minimum")?.value ?? args[0]?.value ?? 0),
@@ -472,7 +478,7 @@ export class SwiftWebRuntime {
       const { name: field, attributes, value } = property;
       const initial = () => named.has(field) ? named.get(field)!
         : attributes.includes("\\.dismiss") ? (() => { dismiss?.(); return null; }) as Callable
-          : value ? this.evaluate(value, environment, key + "/" + field) : positional[parameterIndex++] ?? null;
+          : value ? this.evaluate(value, environment, key + "/" + field) : attributes.includes("FocusState") ? false : positional[parameterIndex++] ?? null;
       if (attributes.some((attribute) => localState.has(attribute))) {
         const location = JSON.stringify([key, name, field]);
         this.activeState.add(location);
@@ -549,6 +555,7 @@ export class SwiftWebRuntime {
       if (name === "opacity" || name === "ignoresSafeArea") return () => value;
     }
     if (kind(value, "type")) {
+      if (value.name === "Locale" && name === "current") return { kind: "instance", name: "PreviewLocale", scope: scope() };
       if (value.name === "UserDefaults" && name === "standard") return { kind: "instance", name: "UserDefaults", scope: scope() };
       if (name === "self") return value;
       if (value.name === "Decimal" && name === "zero") return 0;
@@ -565,6 +572,8 @@ export class SwiftWebRuntime {
       }
     }
     if (kind(value, "instance")) {
+      if (value.name === "PreviewLocale" && name === "currency") return { kind: "instance", name: "PreviewCurrency", scope: scope() };
+      if (value.name === "PreviewCurrency" && name === "identifier") return "USD";
       if (value.name === "JSONEncoder" && name === "encode") return (args) => JSON.stringify(this.encode(args[0]?.value ?? null));
       if (value.name === "JSONDecoder" && name === "decode") return (args, key) => {
         const { positional, named } = evaluateArgs(args);
@@ -719,7 +728,10 @@ export class SwiftWebRuntime {
       if (!array || array.length > 256) throw new Error("ForEach supports up to 256 array items or integer range values.");
       return view("ForEach", array.flatMap((value, index) => views(call(positional[1] ?? null,
         kind(value, "instance") && value.name === "EnumeratedElement"
-          ? [{ value: this.read(value.scope, "offset") }, { value: this.read(value.scope, "element") }] : [{ value }], `${key}/item${index}`))));
+          ? [{ value: this.read(value.scope, "offset") }, { value: this.read(value.scope, "element") }] : [{ value }], `${key}/item${index}`)).map(child => {
+            if (!child.settings.has("tag") && (typeof value === "string" || typeof value === "number")) child.settings.set("tag", value);
+            return child;
+          })));
     }
     const result = view(stackAliases[name] ?? name);
     for (const field of ["spacing", "alignment", "placement"]) {
@@ -760,7 +772,14 @@ export class SwiftWebRuntime {
         ? `repeat(auto-fit, minmax(min(100%, ${Math.max(1, Math.min(800, first.size))}px), 1fr))` : columns.map(track).join(" "));
       result.children = views(call(positional.find(value => typeof value === "function") ?? null, [], key + "/children"));
     }
-    else if (name === "Text") result.text = label(positional[0] ?? "");
+    else if (name === "Text") {
+      const value = positional[0] ?? "";
+      const format = named.get("format") ?? null;
+      result.text = kind(format, "enum") && format.name === "percent" ? label(value) + "%"
+        : kind(format, "instance") && format.name === "CurrencyFormat"
+          ? new Intl.NumberFormat("en-US", { style: "currency", currency: label(format.scope.values.get("code") ?? "USD") }).format(number(value))
+          : label(value);
+    }
     else if (name === "Label") result.children = [{ ...view("Text"), text: label(positional[0] ?? "") }];
     else if (name === "EditButton") {
       result.name = "Button";
@@ -768,14 +787,21 @@ export class SwiftWebRuntime {
       result.action = () => { this.editing = !this.editing; };
     }
     else if (name === "Toggle" || name === "TextField" || name === "SecureField") {
-      const binding = named.get(name === "Toggle" ? "isOn" : "text") ?? null;
+      const numeric = name === "TextField" && named.has("value");
+      const binding = named.get(name === "Toggle" ? "isOn" : numeric ? "value" : "text") ?? null;
       if (!kind(binding, "binding")) throw new Error(name + " requires a binding.");
       const value = binding.get();
-      if (name === "Toggle" ? typeof value !== "boolean" : typeof value !== "string") {
+      if (name === "Toggle" ? typeof value !== "boolean" : numeric ? typeof value !== "number" : typeof value !== "string") {
         throw new Error(name + " has an incompatible binding.");
       }
       result.text = label(positional[0] ?? "");
-      result.input = { value: value as string | boolean, update: (update) => binding.set(update) };
+      result.input = { value: value as string | boolean | number, update: (update) => {
+        if (numeric) {
+          const parsed = String(update).trim();
+          if (parsed === "") binding.set(0);
+          else if (/^-?\d*(?:\.\d*)?$/.test(parsed) && Number.isFinite(Number(parsed))) binding.set(number(parsed));
+        } else binding.set(update);
+      } };
     }
     else if (name === "Image") {
       if (named.has("systemName")) result.symbol = label(named.get("systemName")!);
@@ -820,6 +846,32 @@ export class SwiftWebRuntime {
   private modifier(node: WebView, name: string, args: EvaluatedArgument[], key: string): Value {
     const { positional, named } = evaluateArgs(args);
     const first = positional[0] ?? null;
+    if (name === "pickerStyle" && node.name === "Picker" && kind(first, "enum") && first.name === "navigationLink") {
+      const frame = this.navigationFrame;
+      if (!frame) throw new Error("Navigation picker requires NavigationStack");
+      node.name = "NavigationPicker";
+      node.action = () => {
+        const path = this.navigationPaths.get(frame.stack) ?? [];
+        this.navigationPaths.set(frame.stack, [...path.slice(0, frame.depth), key]);
+      };
+      if (this.navigationPaths.get(frame.stack)?.[frame.depth] === key) frame.destination = () => {
+        const list = view("List", (node.options ?? []).map(option => {
+          const button = view("Button", [{ ...view("Text"), text: option.title }]);
+          button.settings.set("selected", node.input?.value === option.value);
+          button.action = () => node.input?.update(option.value);
+          return button;
+        }));
+        const root = view("Root", [list]);
+        root.settings.set("navigationTitle", node.text ?? "Select");
+        return [root];
+      };
+      return node;
+    }
+    if (name === "focused") {
+      if (!kind(first, "binding")) throw new Error("focused requires a focus binding");
+      node.focus = { value: first.get() === true, update: value => first.set(value) };
+      return node;
+    }
     const field = (value: Value) => node.settings.set(name, setting(value));
     if (name === "swipeActions") {
       const result = view("swipeActions", [node, ...views(call(first, [], key + "/actions"))]);
@@ -849,6 +901,7 @@ export class SwiftWebRuntime {
       return result;
     }
     switch (name) {
+      case "keyboardType": field(first); break;
       case "tag": field(first); break;
       case "tabItem": {
         const title = (node: WebView): string => node.text ?? node.children.map(title).join(" ");
@@ -884,7 +937,7 @@ export class SwiftWebRuntime {
       case "scaledToFill": node.settings.set("objectFit", "cover"); break;
       case "scaledToFit": node.settings.set("objectFit", "contain"); break;
       case "toolbar":
-        if (typeof first === "function") node.children.unshift(...views(call(first, [], key + "/toolbar")));
+        if (typeof first === "function") node.children.unshift(view("Toolbar", views(call(first, [], key + "/toolbar"))));
         break;
       case "presentationDetents":
         if (Array.isArray(first) && Array.isArray(first[0])) node.settings.set("minHeight", number(first[0][0] ?? 0));

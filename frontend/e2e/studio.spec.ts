@@ -46,10 +46,10 @@ struct ContentView: View {
 
   await code.focus();
   await page.keyboard.press("ControlOrMeta+A");
-  await page.keyboard.insertText("struct ContentView: View { var body: some View { Slider() } }");
+  await page.keyboard.insertText("struct ContentView: View { var body: some View { Map() } }");
   await page.getByRole("button", { name: "Run" }).click();
   await expect(status).toHaveText("Preview failed");
-  await expect(page.getByRole("button", { name: /Slider is not supported.*\[1:50\]/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Map is not supported.*\[1:50\]/ })).toBeVisible();
 });
 
 test("opens a multi-file project, previews its nested view, and reopens it after reload", async ({ page }, testInfo) => {
